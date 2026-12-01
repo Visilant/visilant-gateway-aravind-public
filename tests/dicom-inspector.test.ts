@@ -3,7 +3,7 @@ import { existsSync, promises as fs, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import type { AiAssessment } from '../src/domain/assessment';
-import { DicomBuilder, BLUE_FILTER, DIFFUSE_ILLUMINATION, DicomInspector, DicomJsonParseError, PixelDataNotEncapsulatedError, pickTags } from '../src/infrastructure/dicom';
+import { BIN, DicomBuilder, BLUE_FILTER, DIFFUSE_ILLUMINATION, DicomInspector, DicomJsonParseError, PixelDataNotEncapsulatedError, pickReportSource, pickTags } from '../src/infrastructure/dicom';
 import type { DicomJsonDataset } from '../src/infrastructure/dicom';
 
 // execFile is replaced by a plain jest.fn so promisify resolves with whatever the mock
@@ -100,6 +100,69 @@ describe('pickTags', () => {
         const tags = pickTags({});
         expect(Object.keys(tags).sort()).toEqual(EXPECTED_KEYS);
         expect(Object.values(tags).every((v) => v === null)).toBe(true);
+    });
+});
+
+describe('pickReportSource', () => {
+    it('takes the patient and study keys, the eye and the AI result', () => {
+        const dataset: DicomJsonDataset = {
+            ...fixture(JSON.stringify(assessment)),
+            '00080020': { vr: 'DA', Value: ['20261201'] },
+            '00080030': { vr: 'TM', Value: ['093000'] },
+            '00080090': { vr: 'PN', Value: [{ Alphabetic: 'SYNTHETIC^DOCTOR' }] },
+            '00081030': { vr: 'LO', Value: ['Anterior segment imaging'] },
+            '00200010': { vr: 'SH', Value: ['ACC001'] },
+        };
+        expect(pickReportSource(dataset)).toEqual({
+            patientName: 'SYNTHETIC^PATIENT', patientId: 'SYN001', patientBirthDate: '19700101', patientSex: 'F',
+            studyInstanceUid: '1.2.3', accessionNumber: 'ACC001', studyId: 'ACC001', studyDate: '20261201', studyTime: '093000',
+            referringPhysician: 'SYNTHETIC^DOCTOR', studyDescription: 'Anterior segment imaging',
+            laterality: 'R', assessment,
+        });
+    });
+
+    it('gives null for what the photograph does not have, and for an unreadable AI result', () => {
+        const source = pickReportSource({ ...fixture('{not json'), '00100030': undefined });
+        expect(source.patientBirthDate).toBeNull();
+        expect(source.studyDate).toBeNull();
+        expect(source.referringPhysician).toBeNull();
+        expect(source.assessment).toBeNull();
+        expect(pickReportSource(fixture()).assessment).toBeNull();
+    });
+});
+
+describe('DicomInspector.extractScaledJpeg', () => {
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    it('scales the embedded JPEG with ImageMagick and removes its working copies', async () => {
+        const inspector = new DicomInspector(makeLogger() as never);
+        jest.spyOn(inspector, 'extractJpeg').mockResolvedValue(Buffer.from('ORIGINAL JPEG'));
+        let work = '';
+        const run = jest.spyOn(inspector as unknown as { run: (bin: string, args: string[]) => Promise<string> }, 'run')
+            .mockImplementation(async (_bin: string, args: string[]) => {
+                work = path.dirname(args[0]);
+                expect(await fs.readFile(args[0], 'utf8')).toBe('ORIGINAL JPEG');
+                await fs.writeFile(args[args.length - 1], 'SCALED JPEG');
+                return '';
+            });
+
+        expect((await inspector.extractScaledJpeg('/abs/capture.dcm', 1024)).toString()).toBe('SCALED JPEG');
+
+        const [bin, args] = run.mock.calls[0];
+        expect(bin).toBe(BIN.magick);
+        // "1024x1024>" shrinks to a 1024-pixel long edge and never enlarges.
+        expect(args.slice(1, -1)).toEqual(['-auto-orient', '-resize', '1024x1024>', '-strip', '-interlace', 'none', '-sampling-factor', '4:2:0', '-quality', '82']);
+        expect(existsSync(work)).toBe(false);
+    });
+
+    it('removes its working copies when ImageMagick fails', async () => {
+        const inspector = new DicomInspector(makeLogger() as never);
+        jest.spyOn(inspector, 'extractJpeg').mockResolvedValue(Buffer.from('ORIGINAL JPEG'));
+        let work = '';
+        jest.spyOn(inspector as unknown as { run: (bin: string, args: string[]) => Promise<string> }, 'run')
+            .mockImplementation(async (_bin: string, args: string[]) => { work = path.dirname(args[0]); throw new Error('DICOM report photo scale failed: no decode delegate'); });
+        await expect(inspector.extractScaledJpeg('/abs/capture.dcm', 1024)).rejects.toThrow('no decode delegate');
+        expect(existsSync(work)).toBe(false);
     });
 });
 
