@@ -29,6 +29,7 @@ and use `"scheduled_station_ae": "VISILANT"`. See [development.md](development.m
 | `mwl` | Required DICOM worklist connection. |
 | `store` | Required DICOM archive connection. |
 | `telemetry` | Optional; off when absent. See [Telemetry](#telemetry). |
+| `report` | Optional. `report.send_to_pacs` (`true`): send each screening report PDF to the PACS as an Encapsulated PDF object. `false` keeps the PDFs on the gateway only, for a site whose PACS refuses that SOP class; nothing removes them then. See [report.md](report.md). |
 
 Each DICOM connection requires `host`, positive integer `port`, `called_ae` (the remote
 AE), and `calling_ae` (this gateway). AE titles are limited to 16 characters.
@@ -96,7 +97,7 @@ AEH to confirm the exact input tag and its unique-per-order meaning first.
 | `GATEWAY_CONFIG` | Config file path; service and user CLI. |
 | `DATABASE_PATH` | Migration CLI database path; default `data/gateway.db`. Does not override service config. |
 | `LOG_LEVEL` | Logger level; default `info`. |
-| `IMG2DCM_BIN`, `DCM2JSON_BIN`, `ECHOSCU_BIN`, `FINDSCU_BIN`, `STORESCU_BIN`, `DCMDUMP_BIN`, `DCMODIFY_BIN` | DCMTK executable overrides; otherwise resolved on PATH. |
+| `IMG2DCM_BIN`, `DCM2JSON_BIN`, `ECHOSCU_BIN`, `FINDSCU_BIN`, `STORESCU_BIN`, `DCMDUMP_BIN`, `DCMODIFY_BIN`, `DCMENCAP_BIN`, `PDF2DCM_BIN` | DCMTK executable overrides; otherwise resolved on PATH. The screening report needs `dcmencap`, or `pdf2dcm` on an older DCMTK. |
 | `MAGICK_BIN` | ImageMagick executable override; otherwise `magick` on PATH. |
 | `GATEWAY_DIAGNOSTICS_DIR` | Force gateway diagnostics on, in the selected directory. The operator page cannot turn it off. Without it, recordings turned on from the operator page go to `<storage_root>/diagnostics`. |
 | `GATEWAY_LOG_DIR` | Write log files here as well as the console. Unset means console only. |

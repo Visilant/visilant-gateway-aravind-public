@@ -29,6 +29,10 @@ export class CaptureRepository {
         return this.repo.findOneBy({ client_capture_id: clientId });
     }
 
+    findBySopInstanceUid(sopInstanceUid: string): Promise<CaptureEntity | null> {
+        return this.repo.findOneBy({ sop_instance_uid: sopInstanceUid });
+    }
+
     findById(id: string): Promise<CaptureEntity | null> {
         return this.repo.findOneBy({ id });
     }

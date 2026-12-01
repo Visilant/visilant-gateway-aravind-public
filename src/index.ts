@@ -8,7 +8,7 @@ import { loadConfig } from './config';
 import { createLogger } from './infrastructure/logger';
 import { createDatabase } from './infrastructure/database';
 import { CaptureRepository } from './infrastructure/database/repositories';
-import { DiagnosticsService, RetentionService, ScreeningExpiry, SyncWorker, SystemService, TelemetryLifecycle, TelemetryOutbox, TelemetryPushWorker } from './application/services';
+import { DiagnosticsService, ReportWorker, RetentionService, ScreeningExpiry, SyncWorker, SystemService, TelemetryLifecycle, TelemetryOutbox, TelemetryPushWorker } from './application/services';
 import { GatewayServer } from './presentation/server';
 import { CONFIG, DATABASE, LOGGER, RECORDER } from './tokens';
 import { WorklistSettingsService } from './application/services/WorklistSettingsService';
@@ -69,6 +69,9 @@ async function bootstrap(): Promise<void> {
     system.start();
     const expiry = Container.get(ScreeningExpiry);
     expiry.start();
+    // Finishes screening reports interrupted by a power cut, then checks every five minutes.
+    const reportWorker = Container.get(ReportWorker);
+    reportWorker.start();
     // Prunes at start, then every 10 minutes. Logs its own failures.
     const telemetryOutbox = Container.get(TelemetryOutbox);
     await telemetryOutbox.start();
@@ -80,6 +83,7 @@ async function bootstrap(): Promise<void> {
         worker.stop();
         system.stop();
         expiry.stop();
+        reportWorker.stop();
         telemetryPush.stop();
         telemetryOutbox.stop();
         // gateway.stopped first: server.close can wait on idle phone connections until

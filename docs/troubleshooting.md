@@ -113,6 +113,25 @@ A C-ECHO proves only that the server answers. Storing can still be refused.
 - Failed images retry for a while and then show as `FAILED` on the operator page. After
   the cause is fixed, press **Retry** there. Each Retry gives one more attempt.
 
+## The screening report is not in the PACS
+
+The photographs of a screening arrive, but its report PDF does not. Open **Screenings**
+on the operator page (or the study under **Captures**) and read the report's state.
+`GET /screenings/<id>` shows the same under `report`. Every state and reason is explained
+in [report.md](report.md#report-status).
+
+| State | What it means | What to do |
+|---|---|---|
+| no report at all | The phone sent none: an older app, or one eye had no usable AI result | Nothing on the gateway |
+| `Waiting for images` | Not every image of the screening has reached the gateway | Wait for the phone to upload. If it never will, release the screening |
+| `Failed (delivery_failed)` | The PACS refused the PDF. Look in the log for `C-STORE failed:` near the report's capture ID | Many archives must be told to accept **Encapsulated PDF Storage** (`1.2.840.10008.5.1.4.1.1.104.1`). Ask the PACS administrator, then press **Retry** on the report's row under **Queue**. If the PACS will never accept it, set `"report": { "send_to_pacs": false }` in `config.json` and restart: reports are then kept on the gateway |
+| `Failed (render_failed)` | The gateway could not build the PDF. The log has `report build attempt` lines with the cause | `dcmencap not found` or `pdf2dcm not found`: the DCMTK folder of the bundle is incomplete, reinstall the complete bundle. An ImageMagick message: see the section on JPEG images above |
+| `Rejected (...)` | The result from the phone did not match the images on the gateway | Send the reason and the screening ID to support. The images are not affected |
+| `Kept on gateway` | `report.send_to_pacs` is `false` | Download the PDF from the study under **Captures** |
+
+A failed report shows in `/health` like a failed image (`1 captures need attention`). It
+never holds back the images or the screening.
+
 ## The phone shows no patients, or the wrong patients
 
 - **No patients:** a filter is too strict, or the orders are not scheduled for this

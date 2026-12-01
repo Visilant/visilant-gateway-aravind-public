@@ -24,5 +24,8 @@
   "max_send_attempts": 20,
   "telemetry": {
     "enabled": false
+  },
+  "report": {
+    "send_to_pacs": true
   }
 }

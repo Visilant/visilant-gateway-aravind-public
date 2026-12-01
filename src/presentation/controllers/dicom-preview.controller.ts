@@ -2,12 +2,13 @@ import { createReadStream } from 'fs';
 import type { Response } from 'express';
 import { Authorized, Get, HttpError, JsonController, NotFoundError, Param, Res } from 'routing-controllers';
 import { Service } from 'typedi';
-import { CaptureFileMissingError, CaptureNotFoundError, DicomPreviewService } from '../../application/services/DicomPreviewService';
+import { CaptureFileMissingError, CaptureNotFoundError, DicomPreviewService, ReportPreviewUnsupportedError } from '../../application/services/DicomPreviewService';
 import { DicomJsonParseError, PixelDataNotEncapsulatedError } from '../../infrastructure/dicom';
 import { assertUuid } from '../validation';
 
 export function mapPreviewError(err: unknown): unknown {
     if (err instanceof CaptureFileMissingError || err instanceof CaptureNotFoundError) return new NotFoundError(err.message);
+    if (err instanceof ReportPreviewUnsupportedError) return new HttpError(415, err.message);
     if (err instanceof DicomJsonParseError || err instanceof PixelDataNotEncapsulatedError) return new HttpError(502, err.message);
     return err;
 }

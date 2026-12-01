@@ -5,7 +5,7 @@ import { DataSource } from 'typeorm';
 import type { GatewayConfig } from '../src/config';
 import { RetentionService } from '../src/application/services/RetentionService';
 import { CaptureEntity, CaptureStatus } from '../src/infrastructure/database/entities';
-import { CaptureRepository } from '../src/infrastructure/database/repositories';
+import { CaptureRepository, ScreeningReportRepository } from '../src/infrastructure/database/repositories';
 import { buildDataSourceOptions } from '../src/infrastructure/database/options';
 import { LocalDiskStorage } from '../src/infrastructure/storage';
 
@@ -35,7 +35,7 @@ async function row(id: string, status: CaptureStatus, sent: string | null): Prom
 const exists = (key: string) => fs.access(path.join(root, key)).then(() => true, () => false);
 
 function service(cfg: GatewayConfig = config()): RetentionService {
-    return new RetentionService(cfg, logger as never, repository, new LocalDiskStorage(cfg));
+    return new RetentionService(cfg, logger as never, repository, new LocalDiskStorage(cfg), new ScreeningReportRepository(database));
 }
 
 beforeEach(async () => {
@@ -101,3 +101,28 @@ describe('RetentionService.prune', () => {
         expect(await service().prune('incremental')).toEqual({ removed: 1 });
     });
 });
+
+describe('a screening report and its PDF', () => {
+    it('removes the PDF with the report\'s DICOM file, and only for a report', async () => {
+        const reportKey = await row('report', CaptureStatus.SENT, sentAt(1));
+        await database.query(`UPDATE capture SET kind = 'REPORT' WHERE id = 'report'`);
+        const imageKey = await row('image', CaptureStatus.SENT, sentAt(2));
+        await fs.writeFile(path.join(root, 'ACC/report.pdf'), 'pdf');
+        await fs.writeFile(path.join(root, 'ACC/image.pdf'), 'not ours');
+        const retention = service();
+
+        await retention.removeFiles((await repository.findById('report'))!);
+        await retention.removeFiles((await repository.findById('image'))!);
+
+        expect(await exists(reportKey)).toBe(false);
+        expect(await exists('ACC/report.pdf')).toBe(false);
+        expect(await exists(imageKey)).toBe(false);
+        expect(await exists('ACC/image.pdf')).toBe(true);
+    });
+
+    it('holds nothing when no report is waiting', async () => {
+        await row('s1', CaptureStatus.SENT, sentAt(1));
+        expect(await service().isHeld((await repository.findById('s1'))!)).toBe(false);
+    });
+});
+

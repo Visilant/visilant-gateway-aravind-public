@@ -19,7 +19,9 @@ import { LocalDiskStorage } from '../../infrastructure/storage';
 import { CONFIG, LOGGER } from '../../tokens';
 import { CaptureCreatedDto, CaptureListQueryDto, CaptureRowDto, CreateCaptureDto, WorklistEntryDto } from '../dto';
 import { LIGHT_MODES, Laterality, LightMode } from '../dto/capture.dto';
+import { ReportService } from './ReportService';
 import { ScreeningService } from './ScreeningService';
+import { captureFileKey } from './storageKeys';
 import { SyncWorker } from './SyncWorker';
 import { TelemetryService } from './TelemetryService';
 import { deterministicUuidV7 } from '../../domain/telemetry-id';
@@ -35,6 +37,7 @@ export class CaptureService {
         private readonly syncWorker: SyncWorker,
         private readonly screenings: ScreeningService,
         private readonly telemetry: TelemetryService,
+        private readonly reports: ReportService,
     ) {}
 
     async list(query: CaptureListQueryDto): Promise<CaptureRowDto[]> {
@@ -78,7 +81,7 @@ export class CaptureService {
             attempts: row.attempts, next_attempt_at: row.next_attempt_at, last_error: row.last_error,
             created_by: row.created_by, created_at: row.created_at, sent_at: row.sent_at,
             diagnostic_run_id: row.diagnostic_run_id, diagnostic_operation_id: row.diagnostic_operation_id,
-            enqueued_at: row.enqueued_at, file_present: await this.storage.exists(row.dicom_path),
+            enqueued_at: row.enqueued_at, kind: row.kind, file_present: await this.storage.exists(row.dicom_path),
         };
     }
 
@@ -116,7 +119,7 @@ export class CaptureService {
             this.config.study_uid_root
         );
         const sopUid = deriveUid(`instance:${clientCaptureId ?? id}`, this.config.study_uid_root);
-        const objectKey = `${sanitize(entry.accession_number)}/${id}.dcm`;
+        const objectKey = captureFileKey(entry.accession_number, id);
 
         // Not atomic with the insert below, so two captures racing into the same series
         // can share a number. Instance Number is a display ordering, not an identifier —
@@ -151,6 +154,7 @@ export class CaptureService {
                 client_capture_id: clientCaptureId,
                 screening_id: input.screening_id ?? null,
                 dicom_path: objectKey,
+                kind: 'IMAGE',
                 status: CaptureStatus.PENDING,
                 study_instance_uid: entry.study_instance_uid,
                 series_instance_uid: seriesUid,
@@ -188,6 +192,10 @@ export class CaptureService {
         await this.recordAssessment(capture, input, clientCaptureId);
 
         this.logger.info(`capture ${capture.id} queued`);
+
+        // This may be the last photograph a waiting screening report needs. Not awaited
+        // and never an error: a report must not delay or fail a photograph.
+        void this.reports.captureAccepted(capture.screening_id);
 
         // Send now rather than at the next interval. Deliberately not awaited: the
         // operator's response should not wait on the archive, and the row is already
@@ -267,12 +275,6 @@ export class CaptureService {
             lightPathFilter: light ? (light === 'BLUE' ? BLUE_FILTER : NO_FILTER) : undefined,
         };
     }
-}
-
-// The accession becomes a directory name, so anything that could climb out of the
-// storage root or is invalid on NTFS is replaced.
-function sanitize(value: string): string {
-    return value.replace(/[^A-Za-z0-9._-]/g, '_') || 'unknown';
 }
 
 // Stable per eye and light, so the same series always carries the same number:

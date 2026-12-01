@@ -105,12 +105,17 @@
     const status = statuses.includes(rest[0]) ? rest[0] : '';
     const rows = await api(`/captures${status ? `?status=${encodeURIComponent(status)}` : ''}`);
     return `<h1>Queue</h1><div class="toolbar">${statuses.map(s => `<a class="${esc(s === status ? 'on' : '')}" href="#/queue${esc(s ? '/' + s : '')}">${esc(s ? s[0] + s.slice(1).toLowerCase() : 'All')}</a>`).join('')}<button data-action="sync">Sync now</button></div>
-      <div class="table-scroll"><table class="rows"><thead><tr><th>Capture</th><th>Accession</th><th>Status</th><th class="num">Attempts</th><th>Created</th><th>Queued</th><th>Sent</th><th class="num">Time in queue</th><th>Last error</th><th></th></tr></thead><tbody>${rows.map(row => `<tr><td>${linkCapture(row.id)}</td><td>${esc(row.accession_number)}</td><td>${esc(row.status)}</td><td class="num">${esc(row.attempts)}</td><td>${esc(date(row.created_at))}</td><td>${esc(date(row.enqueued_at))}</td><td>${esc(date(row.sent_at))}</td><td class="num">${esc(duration(queueSeconds(row)))}</td><td class="error">${esc(row.last_error)}</td><td>${row.status === 'FAILED' ? `<button data-action="retry" data-id="${esc(row.id)}">Retry</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${rows.length ? '' : '<p class="muted">No captures.</p>'}`;
+      <div class="table-scroll"><table class="rows"><thead><tr><th>Capture</th><th>Accession</th><th>Status</th><th class="num">Attempts</th><th>Created</th><th>Queued</th><th>Sent</th><th class="num">Time in queue</th><th>Last error</th><th></th></tr></thead><tbody>${rows.map(row => `<tr><td>${linkCapture(row.id)}${kindNote(row)}</td><td>${esc(row.accession_number)}</td><td>${esc(row.status)}</td><td class="num">${esc(row.attempts)}</td><td>${esc(date(row.created_at))}</td><td>${esc(date(row.enqueued_at))}</td><td>${esc(date(row.sent_at))}</td><td class="num">${esc(duration(queueSeconds(row)))}</td><td class="error">${esc(row.last_error)}</td><td>${row.status === 'FAILED' ? `<button data-action="retry" data-id="${esc(row.id)}">Retry</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${rows.length ? '' : '<p class="muted">No captures.</p>'}`;
   };
   // Screenings that have not reached PACS. One that cannot finish is released here, so its
   // order returns to Patients to Screen; the gateway also releases one left idle for days.
   const releaseReasons = { PHONE_LOST: 'Phone lost or broken', CAPTURE_REJECTED: 'Image rejected or lost', RESHOOT: 'Needs a new screening', OTHER: 'Other', EXPIRED: 'No activity (automatic)' };
   const stateLabels = { UPLOAD_PENDING: 'Images missing', AWAITING_PACS: 'Sending to PACS', NEEDS_ATTENTION: 'Needs attention', RELEASED: 'Released' };
+  // The screening report the gateway renders from the phone's result (docs/report.md).
+  const reportLabels = { WAITING: 'Waiting for images', PENDING: 'Queued for PACS', SENDING: 'Sending to PACS', SENT: 'In PACS', STORED: 'Kept on gateway', FAILED: 'Failed', REJECTED: 'Rejected', CANCELLED: 'Cancelled' };
+  const reportLabel = report => report ? `${reportLabels[report.state] || report.state}${report.reason ? ` (${report.reason})` : ''}` : '—';
+  const hasReportPdf = report => ['PENDING', 'SENDING', 'SENT', 'STORED', 'FAILED'].includes(report?.state) && report.reason !== 'render_failed';
+  const kindNote = row => row.kind === 'REPORT' ? ' <span class="muted">report</span>' : '';
   const captureCounts = row => {
     const count = status => row.captures.filter(c => c.status === status).length;
     return [`${count('SENT')} of ${row.captures.length} in PACS`, count('MISSING') && `${count('MISSING')} missing`, count('FAILED') && `${count('FAILED')} failed`].filter(Boolean).join(' · ');
@@ -121,7 +126,7 @@
     const released = rows.filter(row => row.state === 'RELEASED').sort((a, b) => b.released_at.localeCompare(a.released_at));
     const reasonPicker = `<select aria-label="Release reason"><option value="">Reason…</option>${Object.entries(releaseReasons).filter(([key]) => key !== 'EXPIRED').map(([key, label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join('')}</select>`;
     return `<h1>Screenings</h1><p class="muted">Screenings not yet in PACS. Release one that cannot finish: its order returns to Patients to Screen, and images already delivered stay in PACS.</p>
-      <div class="table-scroll"><table class="rows"><thead><tr><th>Accession</th><th>State</th><th>Captures</th><th>Registered</th><th>Last activity</th><th></th></tr></thead><tbody>${open.map(row => `<tr><td>${esc(row.order.accession_number)}</td><td class="${esc(row.state === 'NEEDS_ATTENTION' ? 'amber' : '')}">${esc(stateLabels[row.state] || row.state)}</td><td>${esc(captureCounts(row))}</td><td>${esc(date(row.created_at))}</td><td>${esc(date(row.last_activity_at))}</td><td class="release">${reasonPicker}<button data-action="release" data-id="${esc(row.id)}" data-accession="${esc(row.order.accession_number)}">Release</button></td></tr>`).join('')}</tbody></table></div>${open.length ? '' : '<p class="muted">No screenings waiting.</p>'}
+      <div class="table-scroll"><table class="rows"><thead><tr><th>Accession</th><th>State</th><th>Captures</th><th>Report</th><th>Registered</th><th>Last activity</th><th></th></tr></thead><tbody>${open.map(row => `<tr><td>${esc(row.order.accession_number)}</td><td class="${esc(row.state === 'NEEDS_ATTENTION' ? 'amber' : '')}">${esc(stateLabels[row.state] || row.state)}</td><td>${esc(captureCounts(row))}</td><td>${esc(reportLabel(row.report))}</td><td>${esc(date(row.created_at))}</td><td>${esc(date(row.last_activity_at))}</td><td class="release">${reasonPicker}<button data-action="release" data-id="${esc(row.id)}" data-accession="${esc(row.order.accession_number)}">Release</button></td></tr>`).join('')}</tbody></table></div>${open.length ? '' : '<p class="muted">No screenings waiting.</p>'}
       <h2>Released</h2><div class="table-scroll"><table class="rows"><thead><tr><th>Accession</th><th>Reason</th><th>Released</th><th>By</th><th>Captures</th></tr></thead><tbody>${released.map(row => `<tr><td>${esc(row.order.accession_number)}</td><td>${esc(releaseReasons[row.release_reason] || row.release_reason)}</td><td>${esc(date(row.released_at))}</td><td>${esc(row.release_reason === 'EXPIRED' ? 'Gateway' : 'Operator')}</td><td>${esc(captureCounts(row))}</td></tr>`).join('')}</tbody></table></div>${released.length ? '' : '<p class="muted">Nothing released.</p>'}`;
   };
   const flatten = (object, prefix = '') => Object.entries(object || {}).flatMap(([key, value]) => {
@@ -314,18 +319,23 @@
     if (!row.file_present || item.missing) return `<section class="capture"><div class="title"><h2>Capture ${esc(row.id.slice(0, 8))}</h2></div><div class="removed">file removed</div></section>`;
     return `<section class="capture"><div class="title"><h2>${esc(lightLabel(tags))}</h2><button data-action="dicom" data-id="${esc(row.id)}">Download .dcm</button></div>${url ? `<div class="image"><img src="${esc(url)}" alt="${esc((tags?.image_laterality === 'L' ? 'Left eye' : tags?.image_laterality === 'R' ? 'Right eye' : 'Eye') + ' capture')}" /></div>` : '<div class="removed">Preview unavailable</div>'}<div>${error ? `<p class="error">${esc(error)}</p>` : tags ? findings(tags) : '<p class="none">Findings unavailable.</p>'}</div>${tags ? tagsBlock(tags) : ''}</section>`;
   };
+  const reportBlock = screening => `<section class="capture"><div class="title"><h2>Screening report</h2>${hasReportPdf(screening.report) ? `<button data-action="report-pdf" data-id="${esc(screening.id)}">Download PDF</button>` : ''}</div><div><p>${esc(reportLabel(screening.report))}</p></div></section>`;
   views.captures = async (rest, version) => {
     if (!rest.length) {
       const rows = await api('/captures'), groups = new Map();
       for (const row of rows) { if (!groups.has(row.accession_number)) groups.set(row.accession_number, []); groups.get(row.accession_number).push(row); }
-      return `<h1>Captures</h1><table class="rows"><thead><tr><th>Capture</th><th>Status</th><th>Created</th><th>Sent</th><th>File</th></tr></thead><tbody>${[...groups].map(([accession, group]) => `<tr class="group"><td colspan="5">${group[0].file_present ? `<a href="#/captures/${esc(pathId(group[0].id))}">${esc(accession)}</a>` : esc(accession)}</td></tr>${group.map(row => `<tr><td>${row.file_present ? linkCapture(row.id) : esc(row.id.slice(0, 8))}</td><td>${esc(row.status)}</td><td>${esc(date(row.created_at))}</td><td>${esc(date(row.sent_at))}</td><td>${esc(row.file_present ? 'on disk' : 'file removed')}</td></tr>`).join('')}`).join('')}</tbody></table>${rows.length ? '' : '<p class="muted">No captures.</p>'}`;
+      return `<h1>Captures</h1><table class="rows"><thead><tr><th>Capture</th><th>Status</th><th>Created</th><th>Sent</th><th>File</th></tr></thead><tbody>${[...groups].map(([accession, group]) => `<tr class="group"><td colspan="5">${group[0].file_present ? `<a href="#/captures/${esc(pathId(group[0].id))}">${esc(accession)}</a>` : esc(accession)}</td></tr>${group.map(row => `<tr><td>${row.file_present ? linkCapture(row.id) : esc(row.id.slice(0, 8))}${kindNote(row)}</td><td>${esc(row.status)}</td><td>${esc(date(row.created_at))}</td><td>${esc(date(row.sent_at))}</td><td>${esc(row.file_present ? 'on disk' : 'file removed')}</td></tr>`).join('')}`).join('')}</tbody></table>${rows.length ? '' : '<p class="muted">No captures.</p>'}`;
     }
     if (rest.length !== 1) throw new ApiError('Capture page not found', 404);
     const id = rest[0];
     if (!study || study.id !== id) {
       const row = await api(`/captures/${pathId(id)}`);
       const [siblings, config] = await Promise.all([api(`/captures?study_instance_uid=${encodeURIComponent(row.study_instance_uid)}`), api('/system/config')]);
-      const items = await Promise.all(siblings.map(async sibling => {
+      // A report row is a PDF document: it has no preview and no image tags. The study's
+      // reports come from its screenings instead, which also covers one kept on the gateway.
+      const screenings = await api('/screenings?view=all').catch(err => { if (err.status === 401) throw err; return []; });
+      const reports = (Array.isArray(screenings) ? screenings : []).filter(item => item.report && item.order?.study_instance_uid === row.study_instance_uid);
+      const items = await Promise.all(siblings.filter(sibling => sibling.kind !== 'REPORT').map(async sibling => {
         const item = { row: sibling };
         if (!sibling.file_present) return item;
         const [tags, preview] = await Promise.allSettled([api(`/captures/${pathId(sibling.id)}/tags`), blob(`/captures/${pathId(sibling.id)}/preview`)]);
@@ -339,7 +349,7 @@
       }));
       if (version !== routeVersion) return '';
       for (const item of items) if (item.preview && !item.missing) { item.url = objectUrl(item.preview); delete item.preview; }
-      study = { id, row, items, store: config.config.store.called_ae, eye: items.some(item => item.tags?.image_laterality === 'R') ? 'R' : items.some(item => item.tags?.image_laterality === 'L') ? 'L' : '' };
+      study = { id, row, items, reports, store: config.config.store.called_ae, eye: items.some(item => item.tags?.image_laterality === 'R') ? 'R' : items.some(item => item.tags?.image_laterality === 'L') ? 'L' : '' };
     }
     const first = study.items.find(item => item.tags && !item.missing)?.tags;
     const row = study.row, eyes = [['R', 'Right eye'], ['L', 'Left eye']];
@@ -347,7 +357,7 @@
     const delivery = row.sent_at ? `Sent ${time(row.sent_at)} to ${study.store} · ${row.attempts} attempt(s) · ${duration(queueSeconds(row))} in queue` : row.status;
     return `<div class="crumbs"><a href="#/captures">Captures</a> › <b>${esc(row.accession_number)}</b></div><section class="head"><h1>${esc(personName(first?.patient_name) || 'Capture files')}</h1><div class="meta"><span>${esc(first?.patient_id || '—')}</span><span>${esc(date(row.created_at))}</span><span>${esc(study.items.length)} captures</span></div><div class="delivery">${esc(delivery)}</div></section>
       <nav class="tabs" aria-label="Eye">${eyes.map(([eye, label]) => `<button data-action="eye" data-eye="${esc(eye)}" class="${esc(eye === study.eye ? 'on' : '')}" aria-pressed="${esc(eye === study.eye)}">${esc(label)}<small>${esc(study.items.filter(item => item.tags?.image_laterality === eye && !item.missing).length)}</small></button>`).join('')}</nav>
-      ${selected.map(captureBlock).join('')}${selected.length ? '' : '<p class="none">No captures for this eye.</p>'}`;
+      ${selected.map(captureBlock).join('')}${selected.length ? '' : '<p class="none">No captures for this eye.</p>'}${study.reports.map(reportBlock).join('')}`;
   };
 
   document.addEventListener('submit', async event => {
@@ -418,6 +428,7 @@
       }
       if (action === 'archive') { await download(`/diagnostics/segments/${pathId(button.dataset.id)}/archive`); return; }
       if (action === 'dicom') { await download(`/captures/${pathId(button.dataset.id)}/dicom`); return; }
+      if (action === 'report-pdf') { await download(`/screenings/${pathId(button.dataset.id)}/report/pdf`); return; }
       if (action === 'recording') {
         try { await api('/diagnostics/recording', { method: 'PUT', body: JSON.stringify({ enabled: button.dataset.enabled === 'true' }) }); }
         catch (err) { if (err.status !== 409) throw err; }

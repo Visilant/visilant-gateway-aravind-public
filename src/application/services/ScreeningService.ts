@@ -6,6 +6,7 @@ import { CaptureStatus, ReleaseReason, ScreeningEntity } from '../../infrastruct
 import { ScreeningCaptureRow, ScreeningRepository } from '../../infrastructure/database/repositories/ScreeningRepository';
 import type { RegisterScreeningDto } from '../dto/screening.dto';
 import type { WorklistEntryDto } from '../dto';
+import { ReportService, type ReportStatus } from './ReportService';
 import { orderKey, sourceScope } from './screeningIdentity';
 
 // Domain errors. The controllers map them to HTTP status codes.
@@ -39,6 +40,9 @@ export interface ScreeningStatus {
     released_by: string | null;
     release_reason: ReleaseReason | null;
     captures: { capture_id: string; gateway_capture_id: string | null; status: string }[];
+    // The screening report, when a phone sent one. It never affects `state`: COMPLETED
+    // is about the declared captures only (docs/report.md).
+    report: ReportStatus | null;
 }
 
 @Service()
@@ -47,10 +51,12 @@ export class ScreeningService {
         @Inject(CONFIG) private readonly config: GatewayConfig,
         @Inject(LOGGER) private readonly logger: Logger,
         private readonly repository: ScreeningRepository,
+        private readonly reports: ReportService,
     ) {}
 
     // screening_release: GET /screenings?view=all exists and can report RELEASED.
-    capability() { return { screening_delivery: 1, screening_release: 1, source_scope: sourceScope(this.config) }; }
+    // report: PUT /screenings/:id/report accepts a report result with schema_version 1.
+    capability() { return { screening_delivery: 1, screening_release: 1, report: 1, source_scope: sourceScope(this.config) }; }
 
     async register(input: RegisterScreeningDto): Promise<ScreeningStatus> {
         const ids = JSON.stringify([...input.capture_ids].sort());
@@ -119,7 +125,7 @@ export class ScreeningService {
     }
 
     private async statusOf(manifest: ScreeningEntity): Promise<ScreeningStatus> {
-        return toStatus(manifest, groupByScreening(await this.repository.capturesOf([manifest.id])));
+        return (await this.statuses([manifest]))[0];
     }
 
     // For phones. Released screenings are left out unless asked for: phones built before
@@ -137,8 +143,10 @@ export class ScreeningService {
     }
 
     private async statuses(rows: ScreeningEntity[]): Promise<ScreeningStatus[]> {
-        const captures = groupByScreening(await this.repository.capturesOf(rows.map(r => r.id)));
-        return rows.map(row => toStatus(row, captures));
+        const ids = rows.map(r => r.id);
+        const captures = groupByScreening(await this.repository.capturesOf(ids));
+        const reports = await this.reports.statusesFor(ids);
+        return rows.map(row => toStatus(row, captures, reports));
     }
 
     // Removes completed orders from a live worklist and annotates the rest with their
@@ -152,12 +160,13 @@ export class ScreeningService {
         const records = new Map((await this.repository.findByOrderKeys([...new Set(keys)])).map(r => [r.order_key, r]));
         const open = [...records.values()].filter(r => !r.completed_at);
         const captures = groupByScreening(await this.repository.capturesOf(open.map(r => r.id)));
+        const reports = await this.reports.statusesFor(open.map(r => r.id));
 
         const result: WorklistEntryDto[] = [];
         for (const [i, entry] of entries.entries()) {
             const record = records.get(keys[i]);
             if (record?.completed_at) continue;
-            const submission = record ? toStatus(record, captures) : null;
+            const submission = record ? toStatus(record, captures, reports) : null;
             result.push({ ...entry, source_scope: scope, ...(submission ? { submission } : {}) });
         }
         return result;
@@ -171,6 +180,8 @@ export class ScreeningService {
         if (!await this.repository.find(id)) throw new ScreeningNotFoundError('Screening not found.');
         if (await this.repository.markReleased(id, new Date().toISOString(), by, reason)) {
             this.logger.info(`screening ${id} released by ${by} (${reason})`);
+            // A report still waiting for this screening's captures will never be built.
+            await this.reports.screeningReleased(id);
         }
         // The update changes only a live row. An earlier release leaves the row released
         // (answered with its status); otherwise it was delivered.
@@ -197,9 +208,12 @@ export class ScreeningService {
         const captures = groupByScreening(await this.repository.capturesOf(idle.map(r => r.id)));
         const expired: string[] = [];
         for (const manifest of idle) {
-            if (!EXPIRABLE.includes(toStatus(manifest, captures).state)) continue;
+            if (!EXPIRABLE.includes(toStatus(manifest, captures, NO_REPORTS).state)) continue;
             // The write re-checks idleness and that nothing is queued or sending.
-            if (await this.repository.markExpiredIfIdle(manifest.id, now.toISOString(), EXPIRY_ACTOR, cutoff)) expired.push(manifest.id);
+            if (await this.repository.markExpiredIfIdle(manifest.id, now.toISOString(), EXPIRY_ACTOR, cutoff)) {
+                expired.push(manifest.id);
+                await this.reports.screeningReleased(manifest.id);
+            }
         }
         if (expired.length) this.logger.warn(`released ${expired.length} screening(s) idle for ${days} day(s): ${expired.join(', ')}`);
         return expired;
@@ -248,7 +262,9 @@ function groupByScreening(captures: ScreeningCaptureRow[]): CapturesByScreening 
     return groups;
 }
 
-function toStatus(manifest: ScreeningEntity, captures: CapturesByScreening): ScreeningStatus {
+const NO_REPORTS: ReadonlyMap<string, ReportStatus> = new Map();
+
+function toStatus(manifest: ScreeningEntity, captures: CapturesByScreening, reports: ReadonlyMap<string, ReportStatus>): ScreeningStatus {
     const byClient = captures.get(manifest.id);
     const members = (JSON.parse(manifest.capture_ids) as string[]).map(clientId => {
         const capture = byClient?.get(clientId);
@@ -264,5 +280,6 @@ function toStatus(manifest: ScreeningEntity, captures: CapturesByScreening): Scr
         order: { accession_number: manifest.accession_number, study_instance_uid: manifest.study_instance_uid, step_id: manifest.step_id },
         state, created_at: manifest.created_at, last_activity_at: manifest.last_activity_at, completed_at: manifest.completed_at,
         released_at: manifest.released_at, released_by: manifest.released_by, release_reason: manifest.release_reason, captures: members,
+        report: reports.get(manifest.id) ?? null,
     };
 }

@@ -17,7 +17,8 @@ const entry = { ...order, patient_id: 'SYNTHETIC', source_scope: scope, schedule
 const manifest = { id: 'screening-1', source_scope: scope, order, capture_ids: ['capture-1', 'capture-2'] };
 let db: DataSource, service: ScreeningService, captures: CaptureRepository, directory: string;
 const logger = { error: jest.fn(), info: jest.fn(), warn: jest.fn() };
-function makeService(conf = config) { return new ScreeningService(conf, logger as never, new ScreeningRepository(db)); }
+const reports = { statusesFor: jest.fn().mockResolvedValue(new Map()), screeningReleased: jest.fn().mockResolvedValue(undefined) };
+function makeService(conf = config) { return new ScreeningService(conf, logger as never, new ScreeningRepository(db), reports as never); }
 async function addCapture(clientId: string, status = CaptureStatus.PENDING, screening: string | null = manifest.id) {
  return captures.create({ id: clientId, client_capture_id: clientId, screening_id: screening, dicom_path: clientId + '.dcm', status,
  study_instance_uid: order.study_instance_uid, accession_number: order.accession_number, series_instance_uid: '1.2.3.4', sop_instance_uid: clientId,
@@ -50,7 +51,7 @@ test('PACS outage, manual retry and cleanup failure cannot cause early completio
  await service.register(manifest); await addCapture('capture-1'); await addCapture('capture-2');
  const store = { store: jest.fn().mockRejectedValue(Error('PACS offline')) };
  const storage = { exists: jest.fn().mockResolvedValue(true), absolutePath: (p: string) => p, remove: jest.fn().mockRejectedValue(Error('cleanup')) };
- const worker = new SyncWorker(config, logger as never, captures, store as never, storage as never, { prune: jest.fn().mockResolvedValue({ removed: 0 }) } as never);
+ const worker = new SyncWorker(config, logger as never, captures, store as never, storage as never, { prune: jest.fn().mockResolvedValue({ removed: 0 }), isHeld: jest.fn().mockResolvedValue(false), removeFiles: jest.fn(async (capture: { dicom_path: string }) => { await storage.remove(capture.dicom_path); }) } as never);
  expect(await worker.tick()).toEqual({ sent: 0, failed: 2 });
  expect((await service.status(manifest.id)).state).toBe('NEEDS_ATTENTION');
  expect(await service.filter([entry])).toHaveLength(1); expect(storage.remove).not.toHaveBeenCalled();
@@ -223,13 +224,17 @@ test('rolling the release migration back leaves no dangling capture reference', 
  await service.release(manifest.id, 'operator-1', 'PHONE_LOST');
  await service.register(screeningFor('screening-2', order.accession_number, ['capture-3'])); await addCapture('capture-3', CaptureStatus.PENDING, 'screening-2');
  // Foreign keys stay on, as they are under `npm run migration:revert`.
- await db.undoLastMigration(); // telemetry_event, newer than the release migration
+ await db.undoLastMigration(); // screening_report and capture.kind, newer than the release migration
+ await db.undoLastMigration(); // telemetry_event, also newer
  await db.undoLastMigration();
  expect(await db.query('PRAGMA foreign_key_check')).toEqual([]);
  expect((await db.query("SELECT sql FROM sqlite_master WHERE name = 'capture'"))[0].sql).toContain('REFERENCES "screening"');
- expect((await captures.findById('capture-1'))?.screening_id).toBeNull();
- expect((await captures.findById('capture-3'))?.screening_id).toBe('screening-2');
+ // Read with SQL: the entity already has columns this older schema does not.
+ const screeningOf = async (id: string) => (await db.query('SELECT screening_id FROM capture WHERE id = ?', [id]))[0].screening_id;
+ expect(await screeningOf('capture-1')).toBeNull();
+ expect(await screeningOf('capture-3')).toBe('screening-2');
  await db.runMigrations(); expect(await db.query('PRAGMA foreign_key_check')).toEqual([]);
+ expect((await captures.findById('capture-3'))?.kind).toBe('IMAGE');
 });
 
 test('diagnostic filtering does not reconcile completed captures or write screening state', async () => {
