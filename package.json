@@ -25,6 +25,7 @@
     "setup": "node build/src/setup/launcher.js"
   },
   "dependencies": {
+    "@expo-google-fonts/arimo": "^0.4.3",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^11.10.0",
     "class-transformer": "^0.5.1",
@@ -32,6 +33,7 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
+    "pdfkit": "^0.20.2",
     "reflect-metadata": "^0.2.2",
     "routing-controllers": "^0.11.3",
     "typedi": "^0.10.0",
@@ -47,6 +49,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.2.0",
     "@types/node": "^22.13.17",
+    "@types/pdfkit": "^0.17.7",
     "@types/yazl": "^2.4.6",
     "jest": "^30.5.1",
     "ts-jest": "^29.4.12",
