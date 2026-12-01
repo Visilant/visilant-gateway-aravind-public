@@ -7,8 +7,9 @@ static operator page `/ui` require `Authorization: Bearer <token>`.
 loopback-only `x-setup-token` instead. Successful application responses
 are wrapped in `{ "data": ... }`. `/health` returns a flat monitoring response. Binary
 downloads (`/captures/:id/preview`, `/captures/:id/dicom`,
-`/diagnostics/segments/:id/archive`), `/diagnostics/worklist/support` and the NDJSON
-stream `/telemetry/export` are not wrapped either.
+`/screenings/:id/report/pdf`, `/diagnostics/segments/:id/archive`),
+`/diagnostics/worklist/support` and the NDJSON stream `/telemetry/export` are not
+wrapped either.
 
 Errors return `{ "error": "<message>" }`. A 400 from validation adds `details`, which
 names the failing fields and never repeats the rejected values. Every 5xx message is
@@ -73,11 +74,13 @@ there is no additional role policy in this evaluation build. Responses use `{ "d
 
 | Method | Path | Result |
 | --- | --- | --- |
-| `GET` | `/screenings/capabilities` | `{ screening_delivery: 1, screening_release: 1, source_scope }` |
+| `GET` | `/screenings/capabilities` | `{ screening_delivery: 1, screening_release: 1, report: 1, source_scope }` |
 | `POST` | `/screenings` | Register an immutable manifest, return its delivery status. |
 | `GET` | `/screenings/:id` | Status of any registered manifest, whatever scope it was registered under; 404 only for an unknown ID. |
 | `GET` | `/screenings` | Current-scope delivery records, including completed records for shared phone recovery. Released records are left out unless `?view=all`; `?view=unfinished` returns everything not completed across every scope (for the operator page). Released records are listed for 30 days after release. |
 | `POST` | `/screenings/:id/release` | Release a screening that cannot finish. Body `{ "reason": "PHONE_LOST" \| "CAPTURE_REJECTED" \| "RESHOOT" \| "OTHER" }`. |
+| `PUT` | `/screenings/:id/report` | Send the screening report result the phone showed; returns the report status. See [Screening report](#screening-report). |
+| `GET` | `/screenings/:id/report/pdf` | The rendered report PDF (`application/pdf`, `no-store`); 404 when there is none on disk. |
 
 Registration body (synthetic example):
 
@@ -103,12 +106,16 @@ current one returns 409. Invalid or unknown JSON fields return 400.
 Conflicting registration cannot overwrite either submission's files or membership.
 
 Status includes `id`, `source_scope`, `order`, `state`, `created_at`, `last_activity_at`,
-`completed_at`, `released_at`, `released_by`, `release_reason`, and `captures`.
+`completed_at`, `released_at`, `released_by`, `release_reason`, `captures`, and `report`
+(the [report status](report.md#report-status), or `null` when no report was sent).
 Each capture has its declared `capture_id`, nullable `gateway_capture_id`, and
 `MISSING`, `PENDING`, `SENDING`, `FAILED`, or `SENT` status. Screening states are
 `UPLOAD_PENDING`, `AWAITING_PACS`, `NEEDS_ATTENTION`, `COMPLETED`, and `RELEASED`. Only confirmed
 C-STORE success for **every declared capture** can produce `COMPLETED`; clients cannot
-write delivery status. Gateway HTTP acceptance never establishes completion.
+write delivery status. Gateway HTTP acceptance never establishes completion. The
+screening report is not a declared capture: `COMPLETED` never waits for it, and a report
+that fails or is refused never changes `state`
+([why](report.md#a-screenings-completed-state-does-not-wait-for-the-report)).
 
 `GET /worklist` still returns an array. Rows now include `source_scope` and an optional
 `submission` status (both read-only; see capture upload). Completed orders are durably
@@ -173,6 +180,32 @@ Phones that predate release never see `RELEASED`: they read `GET /screenings` wi
 Retrying a `SENT` capture sends it again with the same SOP Instance UID. It does not
 reopen a completed screening.
 
+## Screening report
+
+The phone computes the screening report (referral and explanation) with its own rules and
+shows it. It sends that result to the gateway, which renders the PDF and files it in the
+PACS. The gateway does not run the rules. The full contract, with every field and an
+example, is in [report.md](report.md).
+
+- A phone sends a report only to a gateway whose capabilities have `report: 1`. A gateway
+  older than this answers the PUT with 404.
+- `PUT /screenings/:id/report` takes the result as JSON: `schema_version` 1, the phone's
+  report `config_version`, `generated_at`, the `patient` display fields, both `eyes`
+  (each with the `capture_id` of its white-light photograph, VA, BCVA, quality and three
+  `findings`), `primary_eye`, `level`, `rule_id`, `referral`, `explanation` and
+  `disclaimer`. Unknown keys return 400.
+- Send it right after registration, before the captures. The gateway builds the PDF when
+  the screening's last declared capture is accepted.
+- 200 returns the report status: `state` is `WAITING`, `PENDING`, `SENDING`, `SENT`,
+  `STORED`, `FAILED`, `REJECTED` or `CANCELLED`. `FAILED` and `REJECTED` come with a
+  `reason`. The same status is the `report` field of the screening status.
+- The same result again returns 200 and changes nothing. A different result for the same
+  screening, or a released screening, returns 409. An unknown screening returns 404.
+- The gateway checks the result against the captures it holds (the two photographs
+  belong to the screening, are the right eyes, carry a `ready` AI result with the same
+  labels, and are of the same patient). A result that fails a check is stored as
+  `REJECTED` with the reason, and no PDF is filed.
+
 ## Telemetry
 
 The phone sends telemetry events to the gateway, which keeps them in its outbox and
@@ -216,7 +249,7 @@ The gateway writes `ai.assessed` itself when `POST /captures` carries a valid
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/captures` | The 100 most recent queue records; filter with `status=PENDING`, `SENDING`, `SENT`, or `FAILED`. |
+| `GET` | `/captures` | The 100 most recent queue records; filter with `status=PENDING`, `SENDING`, `SENT`, or `FAILED`. Each row has `kind`: `IMAGE` for a photograph, `REPORT` for a screening report the gateway rendered. |
 | `POST` | `/captures/sync` | Trigger a gateway queue drain; returns sent/failed counts for that tick, or `{ sent: 0, failed: 0 }` when a drain is already running. |
 | `POST` | `/captures/:id/retry` | Reset a capture to `PENDING`; subsequent worker delivery retries it. |
 
@@ -229,8 +262,8 @@ Responses that expose patient content use `Cache-Control: no-store`.
 | --- | --- | --- |
 | `GET` | `/captures` | Also accepts `study_instance_uid` (numeric DICOM UID, up to 64 characters); rows carry `file_present`. |
 | `GET` | `/captures/:id` | Capture row by UUID; omits the server storage key. |
-| `GET` | `/captures/:id/preview` | Encapsulated JPEG preview; 404 when the file was removed. |
-| `GET` | `/captures/:id/tags` | Curated DICOM tags and validated AI findings. |
+| `GET` | `/captures/:id/preview` | Encapsulated JPEG preview; 404 when the file was removed; 415 for a `REPORT` row (its PDF is at `/screenings/:id/report/pdf`). |
+| `GET` | `/captures/:id/tags` | Curated DICOM tags and validated AI findings; 415 for a `REPORT` row. |
 | `GET` | `/captures/:id/dicom` | Stream the original DICOM as `<id>.dcm`. |
 | `GET` | `/diagnostics` | Recording status and newest-first segments. |
 | `PUT` | `/diagnostics/recording` | `{ "enabled": true\|false }`; 409 when `GATEWAY_DIAGNOSTICS_DIR` locks recording. |
@@ -316,6 +349,8 @@ from the accession when the RIS sends none; `POST /captures` requires
 `worklist_entry.study_instance_uid` and writes it unchanged. Eye/light combinations get separate series.
 Missing demographics stay empty. AI findings use the documented Visilant private
 creator and JSON element; PACS preservation needs integration verification.
+A screening report is one more object in the same study: Encapsulated PDF
+(`1.2.840.10008.5.1.4.1.1.104.1`), modality `DOC`, series `AI SCREENING REPORT`.
 
 Source contracts: [DTOs](../src/application/dto/) and
 [controllers](../src/presentation/controllers/). Full DICOM details are in

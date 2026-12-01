@@ -14,6 +14,8 @@ export { DicomPreviewService } from './DicomPreviewService';
 export { SystemService } from './SystemService';
 
 export { ScreeningExpiry } from './ScreeningExpiry';
+export { ReportService } from './ReportService';
+export { ReportWorker } from './ReportWorker';
 export { TelemetryCursorNotFoundError, TelemetryEventTooLargeError, TelemetryService, TelemetrySignInRequiredError } from './TelemetryService';
 export { TelemetryLifecycle } from './TelemetryLifecycle';
 export { TelemetryPushWorker } from './TelemetryPushWorker';

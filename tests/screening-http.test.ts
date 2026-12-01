@@ -106,7 +106,7 @@ function readableByApp(delivery: any): boolean {
 test('app contract: an order with no scheduled step registers with step_id null, uploads the app-shaped row, and leaves the worklist only after C-STORE', async () => {
  source.query.mockResolvedValue([{ '00080050': { vr: 'SH', Value: ['NOSTEP'] }, '0020000D': { vr: 'UI', Value: ['1.2.4'] }, '00100020': { vr: 'LO', Value: ['SYNTHETIC-PATIENT'] } }]);
  const capability = (await request('/screenings/capabilities')).json.data;
- expect(capability).toEqual({ screening_delivery: 1, screening_release: 1, source_scope: expect.stringMatching(/^[a-f0-9]{64}$/) });
+ expect(capability).toEqual({ screening_delivery: 1, screening_release: 1, report: 1, source_scope: expect.stringMatching(/^[a-f0-9]{64}$/) });
  const [row] = (await request('/worklist')).json.data;
  expect(row.source_scope).toBe(capability.source_scope); expect(row.scheduled).toBeUndefined(); expect(row.submission).toBeUndefined();
  // orderIdentity(entry) in the app: step_id is null, not absent, when there is no step.

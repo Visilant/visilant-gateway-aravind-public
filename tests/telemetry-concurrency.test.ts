@@ -68,7 +68,7 @@ test('captures keep reaching the archive while phones send telemetry', async () 
     for (let i = 0; i < 12; i++) await captures.create(capture(`cap-${i}`));
     const store = { store: jest.fn(async () => { await new Promise(r => setImmediate(r)); }) };
     const storage = { exists: async () => true, remove: async () => undefined, absolutePath: (k: string) => `/tmp/${k}` };
-    const sync = new SyncWorker({ retention: 'DELETE_ON_SENT', max_send_attempts: 3, store: {} } as GatewayConfig, logger as never, captures, store as never, storage as never, { prune: jest.fn() } as never);
+    const sync = new SyncWorker({ retention: 'DELETE_ON_SENT', max_send_attempts: 3, store: {} } as GatewayConfig, logger as never, captures, store as never, storage as never, { prune: jest.fn(), isHeld: jest.fn().mockResolvedValue(false), removeFiles: jest.fn().mockResolvedValue(undefined) } as never);
     const noise = Array.from({ length: 30 }, (_, i) => i % 3 === 0 ? telemetry.record('gateway.heartbeat', {}) : telemetry.ingest(events(2), true));
     const results = await Promise.allSettled([sync.tick(), ...noise, sync.tick()]);
     expect(results.filter(r => r.status === 'rejected')).toEqual([]);

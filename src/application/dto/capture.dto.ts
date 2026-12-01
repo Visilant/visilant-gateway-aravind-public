@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsDefined, IsIn, IsOptional, IsString, Matches, MaxLength, ValidateNested, Validate, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments } from 'class-validator';
 import { isAiAssessment, type AiAssessment } from '../../domain/assessment';
-import { CaptureStatus } from '../../infrastructure/database';
+import { CaptureStatus, type CaptureKind } from '../../infrastructure/database';
 import type { CaptureTags } from '../../infrastructure/dicom';
 import { WorklistEntryDto } from './worklist.dto';
 
@@ -87,6 +87,8 @@ export interface CaptureRowDto {
     accession_number: string; attempts: number; next_attempt_at: string | null;
     last_error: string | null; created_by: string | null; created_at: string; sent_at: string | null;
     diagnostic_run_id: string | null; diagnostic_operation_id: string | null; enqueued_at: string | null;
+    // IMAGE, or REPORT for a screening report the gateway rendered.
+    kind: CaptureKind;
     file_present: boolean;
 }
 export type CaptureTagsDto = CaptureTags;

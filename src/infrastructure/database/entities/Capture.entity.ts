@@ -9,6 +9,12 @@ export enum CaptureStatus {
     FAILED = 'FAILED',
 }
 
+// IMAGE is a photograph from the phone. REPORT is the screening report the gateway
+// rendered itself (an Encapsulated PDF object); it is queued and sent like an image, has
+// no screening_id, and is linked from its screening_report row.
+export const CAPTURE_KINDS = ['IMAGE', 'REPORT'] as const;
+export type CaptureKind = typeof CAPTURE_KINDS[number];
+
 // Everything captured on this box, and whether it reached the archive.
 //
 // The row carries NO demographics. The DICOM object is built at capture time, so
@@ -52,6 +58,9 @@ export class CaptureEntity {
 
     @Column({ type: 'text' })
     status!: CaptureStatus;
+
+    @Column({ type: 'text', default: 'IMAGE' })
+    kind!: CaptureKind;
 
     // From the worklist. Minting our own would land images in a different study from
     // the ordered one, which defeats worklist integration entirely.

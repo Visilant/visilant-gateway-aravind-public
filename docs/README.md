@@ -21,6 +21,7 @@ You don't need to read everything at once. Read in this order as you get to know
 | [architecture.md](architecture.md) | The big picture, the folder map, what happens to a worklist request and to a photograph, the capture states (`PENDING`, `SENDING`, `SENT`, `FAILED`) |
 | [worklist.md](worklist.md) | How the gateway asks your worklist server for patients, and the **three filters** that decide which patients the phone sees. This is the most common thing to change at a site |
 | [dicom-output.md](dicom-output.md) | What goes into each DICOM file, how UIDs and series are made, and how files reach the PACS with retries |
+| [report.md](report.md) | The screening report: what the phone sends, how the gateway renders the PDF and files it in the PACS, and what happens when it cannot |
 | [configuration.md](configuration.md) | Every setting in `config.json` |
 
 ### Before you change code
@@ -29,7 +30,7 @@ You don't need to read everything at once. Read in this order as you get to know
 |---|---|
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | The rules for this code. The most important ones are below |
 | [development.md](development.md) | Run from source, the tests, a local test PACS, database migrations, and step-by-step recipes for common changes |
-| [api.md](api.md) | The HTTP API the phone uses. The phone app is not in this repository, so this is a contract: do not break it |
+| [api.md](api.md) | The HTTP API the phone uses. The phone app is not in this repository, so this is a contract: do not break it. The screening report's part of the contract is in [report.md](report.md) |
 | [telemetry.md](telemetry.md) | Phone and gateway telemetry: the event types, the SQLite outbox, the push to central and its contract, pruning, export |
 
 ### Reference
@@ -44,8 +45,9 @@ You don't need to read everything at once. Read in this order as you get to know
 These matter more than anything else here. Each one has caused or would cause a real
 problem at a site.
 
-1. **Patient data never goes into the database, the logs or Git.** It lives only in the
-   `.dcm` files on disk. Use only made-up test patients. Never commit `config.json`, a
+1. **Patient data never goes into the database, the logs or Git.** It lives only in
+   files under the storage folder: the `.dcm` files, and a screening report's stored
+   result and PDF. Use only made-up test patients. Never commit `config.json`, a
    database, a `.dcm` file, a log or a screenshot from a site.
    [CONTRIBUTING.md](../CONTRIBUTING.md#patient-data-phi)
 2. **The gateway computer runs with nobody watching.** Expect power cuts and a PACS that

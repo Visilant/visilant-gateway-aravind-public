@@ -13,7 +13,7 @@ import { SetupRepository } from '../src/infrastructure/database/repositories/Set
 import { SetupController, requireSetupBridge } from '../src/presentation/controllers/setup.controller';
 import { SetupIncompleteError, SetupAttestations } from '../src/application/services/SetupVerificationService';
 import { SetupBlockedError, MISSING_LABELS, describeEchoFailure } from '../src/setup/SetupService';
-import { DicomClient } from '../src/infrastructure/dicom';
+import { BIN, DicomClient } from '../src/infrastructure/dicom';
 import { UnauthorizedError } from 'routing-controllers';
 import http from 'http';
 import { isLoopback, localRequest } from '../src/setup/security';
@@ -222,3 +222,39 @@ test('a refused completion names exactly what is missing instead of blaming ever
         expect(failure.message).not.toMatch(/sign-in|worklist|PACS/i);
     } finally { await new Promise<void>(resolve => http404.close(() => resolve())); }
 });
+
+// The screening report needs dcmencap or pdf2dcm, whichever the bundle's DCMTK has.
+describe('computer check: the two tools that wrap the report PDF', () => {
+    const original = { ...BIN };
+    afterEach(() => { Object.assign(BIN, original); });
+    // `node --version` stands in for a DCMTK tool that runs.
+    async function toolsCheck(present: { dcmencap: boolean; pdf2dcm: boolean }) {
+        for (const name of Object.keys(BIN) as Array<keyof typeof BIN>) BIN[name] = process.execPath;
+        if (!present.dcmencap) BIN.dcmencap = path.join(directory, 'no-dcmencap');
+        if (!present.pdf2dcm) BIN.pdf2dcm = path.join(directory, 'no-pdf2dcm');
+        const checks = await new SetupService(directory, logger, jest.fn(), 'bridge-test-token').computerChecks();
+        return checks.find(check => check.name === 'Image and connection tools')!;
+    }
+
+    it.each([{ dcmencap: true, pdf2dcm: false }, { dcmencap: false, pdf2dcm: true }, { dcmencap: true, pdf2dcm: true }])(
+        'is satisfied by either one (%p)', async present => {
+            const check = await toolsCheck(present);
+            expect(check.detail).not.toMatch(/dcmencap|pdf2dcm/);
+        });
+
+    it('names the pair when neither runs', async () => {
+        const check = await toolsCheck({ dcmencap: false, pdf2dcm: false });
+        expect(check.ok).toBe(false);
+        expect(check.detail).toContain('dcmencap or pdf2dcm');
+    });
+
+    it('still names another tool that is missing', async () => {
+        for (const name of Object.keys(BIN) as Array<keyof typeof BIN>) BIN[name] = process.execPath;
+        BIN.storescu = path.join(directory, 'no-storescu');
+        const checks = await new SetupService(directory, logger, jest.fn(), 'bridge-test-token').computerChecks();
+        const check = checks.find(item => item.name === 'Image and connection tools')!;
+        expect(check.ok).toBe(false);
+        expect(check.detail).toContain('storescu');
+    });
+});
+

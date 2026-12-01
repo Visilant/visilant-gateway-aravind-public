@@ -63,11 +63,12 @@ watching.
 
 ## Patient data (PHI)
 
-Patient identity lives inside the `.dcm` files on disk. It must never go into the
-database, the logs or Git.
+Patient identity lives in files under `storage_root`: inside the `.dcm` files, and for
+a screening report in its stored result (`.report.json`, kept only until the PDF is
+built) and its PDF. It must never go into the database, the logs or Git.
 
-- `img2dcm -k` arguments contain patient data, and `execFile` puts the whole argument list
-  into its error message. Log the tool's stderr and exit code only, never `err.message`.
+- `img2dcm -k` and `dcmencap -k` arguments contain patient data, and `execFile` puts the
+  whole argument list into its error message. Log the tool's stderr and exit code only, never `err.message`.
   `DicomClient.run` does this; use it for every tool call.
 - Use only made-up test data. Never commit a `config.json`, a database, a `.dcm` file, a log
   or a screenshot from a site.

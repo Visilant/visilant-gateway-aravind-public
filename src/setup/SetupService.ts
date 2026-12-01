@@ -159,8 +159,13 @@ export class SetupService {
                 return { name, ok: true, detail: 'Available' };
             } catch { return { name, ok: false, detail: 'Missing or unable to run. Reinstall the complete Windows bundle.' }; }
         }));
+        // The screening report PDF is wrapped by dcmencap, or by pdf2dcm where an older
+        // DCMTK has no dcmencap. The gateway needs one of the two, not both.
+        const either = ['dcmencap', 'pdf2dcm'];
+        const missing = tools.filter(tool => !tool.ok && !either.includes(tool.name)).map(tool => tool.name);
+        if (!tools.some(tool => tool.ok && either.includes(tool.name))) missing.push(either.join(' or '));
         const checks: Check[] = [{ name: 'Gateway runtime', ok: process.versions.node.split('.')[0] === '22', detail: 'Uses the Node 22 runtime included in the Windows bundle.' },
-            { name: 'Image and connection tools', ok: tools.every(tool => tool.ok), detail: tools.every(tool => tool.ok) ? 'All required tools are available.' : 'Reinstall the complete bundle. Missing or unable to run: ' + tools.filter(tool => !tool.ok).map(tool => tool.name).join(', ') }];
+            { name: 'Image and connection tools', ok: missing.length === 0, detail: missing.length === 0 ? 'All required tools are available.' : 'Reinstall the complete bundle. Missing or unable to run: ' + missing.join(', ') }];
         if (tools.find(tool => tool.name === 'magick')?.ok) {
             const converts = await this.imageConversionWorks();
             checks.push({ name: 'Image conversion', ok: converts, detail: converts ? 'ImageMagick can read and write JPEG images.' : 'ImageMagick runs but cannot convert a JPEG image. Reinstall the Windows bundle built with the portable ImageMagick.' });
