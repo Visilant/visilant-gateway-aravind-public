@@ -34,12 +34,19 @@ export class LocalDiskStorage {
         return target;
     }
 
-    // Replaces the file in one step (write beside it, then rename), so a power cut leaves
-    // either the old content or the new, never half a file.
+    // Replaces the file in one step: write beside it, flush that to the disk, then
+    // rename. A power cut leaves the old content or the new, never half a file, and a
+    // file this returned for is on the disk, not only in the operating system's cache.
     async write(objectKey: string, data: Buffer | string): Promise<string> {
         const target = await this.ensureDirectory(objectKey);
         const partial = `${target}.partial`;
-        await fs.writeFile(partial, data, { mode: 0o600 });
+        const handle = await fs.open(partial, 'w', 0o600);
+        try {
+            await handle.writeFile(data);
+            await handle.sync();
+        } finally {
+            await handle.close();
+        }
         await fs.rename(partial, target);
         return target;
     }

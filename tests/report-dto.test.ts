@@ -41,10 +41,10 @@ describe('ScreeningReportDto', () => {
     // the same one these tests and the sample PDF use.
     it('accepts the example in docs/report.md, which is the test fixture', () => {
         const page = readFileSync(path.join(__dirname, '..', 'docs', 'report.md'), 'utf8');
-        const example = JSON.parse(/### Full example\s+```json\n([\s\S]*?)\n```/.exec(page)![1]);
+        const example = JSON.parse(/### Full example\s+```json\r?\n([\s\S]*?)\r?\n```/.exec(page)![1]);
         expect(example).toEqual(sampleReport());
         expect(failures(example)).toEqual([]);
-        const status = JSON.parse(/## Report status[\s\S]*?```json\n([\s\S]*?)\n```/.exec(page)![1]);
+        const status = JSON.parse(/## Report status[\s\S]*?```json\r?\n([\s\S]*?)\r?\n```/.exec(page)![1]);
         expect(Object.keys(status)).toEqual(['state', 'reason', 'schema_version', 'config_version', 'level', 'rule_id', 'primary_eye', 'received_at', 'filed_at', 'gateway_capture_id']);
     });
 

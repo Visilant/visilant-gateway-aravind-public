@@ -15,7 +15,7 @@ import { ReportPdfRenderer } from '../src/infrastructure/report/ReportPdfRendere
 // The example in docs/report.md, read from that page so the sample cannot drift from it.
 function documentedExample(): ScreeningReport {
     const page = readFileSync(path.join(__dirname, '..', 'docs', 'report.md'), 'utf8');
-    const block = /### Full example\s+```json\n([\s\S]*?)\n```/.exec(page);
+    const block = /### Full example\s+```json\r?\n([\s\S]*?)\r?\n```/.exec(page);
     if (!block) throw new Error('docs/report.md has no "Full example" JSON block');
     return JSON.parse(block[1]) as ScreeningReport;
 }

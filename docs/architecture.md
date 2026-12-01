@@ -102,7 +102,7 @@ database and the diagnostics recorder (`src/tokens.ts`).
 | `RetentionService` | Under `retention: KEEP`, after each delivery and once at start-up, deletes sent `.dcm` files beyond the newest `retention_keep_count`. (`DELETE_ON_SENT` is handled in `SyncWorker`.) Under both settings it holds the two photographs a waiting screening report needs |
 | `ScreeningExpiry` | Releases screenings that have had no activity for `screening_expiry_days` |
 | `ReportService` | Takes the screening report result from the phone, checks it against the captures, renders the PDF, wraps it as Encapsulated PDF and queues it for the PACS. See [report.md](report.md) |
-| `ReportWorker` | At start-up and every five minutes, looks again at every report still waiting: finishes one interrupted by a power cut, retries a failed build, cancels one whose screening was released |
+| `ReportWorker` | At start-up and every five minutes, looks again at every report still waiting: finishes one interrupted by a power cut, retries a failed build when it is due, cancels one whose screening was released. With `report.send_to_pacs` off it also takes unsent reports out of the queue |
 | `HealthService` | `GET /health` |
 | `AuthService`, `SecretService` | Sign-in, JWT tokens, signing secrets stored in SQLite |
 | `DicomPreviewService` | Preview image and tags for the operator page |

@@ -115,8 +115,10 @@ A C-ECHO proves only that the server answers. Storing can still be refused.
 
 ## The screening report is not in the PACS
 
-The photographs of a screening arrive, but its report PDF does not. Open **Screenings**
-on the operator page (or the study under **Captures**) and read the report's state.
+The photographs of a screening arrive, but its report PDF does not. On the operator page,
+open the study under **Captures**: the report's state is at the bottom. A report that was
+queued also has its own row under **Queue**, marked `report`. The **Screenings** page
+shows the state too, but only while the screening itself is unfinished.
 `GET /screenings/<id>` shows the same under `report`. Every state and reason is explained
 in [report.md](report.md#report-status).
 
@@ -124,8 +126,8 @@ in [report.md](report.md#report-status).
 |---|---|---|
 | no report at all | The phone sent none: an older app, or one eye had no usable AI result | Nothing on the gateway |
 | `Waiting for images` | Not every image of the screening has reached the gateway | Wait for the phone to upload. If it never will, release the screening |
-| `Failed (delivery_failed)` | The PACS refused the PDF. Look in the log for `C-STORE failed:` near the report's capture ID | Many archives must be told to accept **Encapsulated PDF Storage** (`1.2.840.10008.5.1.4.1.1.104.1`). Ask the PACS administrator, then press **Retry** on the report's row under **Queue**. If the PACS will never accept it, set `"report": { "send_to_pacs": false }` in `config.json` and restart: reports are then kept on the gateway |
-| `Failed (render_failed)` | The gateway could not build the PDF. The log has `report build attempt` lines with the cause | `dcmencap not found` or `pdf2dcm not found`: the DCMTK folder of the bundle is incomplete, reinstall the complete bundle. An ImageMagick message: see the section on JPEG images above |
+| `Failed (delivery_failed)` | The PACS refused the PDF. Look in the log for `C-STORE failed:` near the report's capture ID | Many archives must be told to accept **Encapsulated PDF Storage** (`1.2.840.10008.5.1.4.1.1.104.1`). Ask the PACS administrator, then press **Retry** on the report's row under **Queue**. If the PACS will never accept it, set `"report": { "send_to_pacs": false }` in `config.json` and restart: reports are then kept on the gateway, the failed ones too, and `/health` recovers |
+| `Failed (render_failed)` | The gateway tried for about eight hours and could not build the PDF. The log has `report build attempt` lines with the cause | `dcmencap not found` or `pdf2dcm not found`: the DCMTK folder of the bundle is incomplete, reinstall the complete bundle. An ImageMagick message: see the section on JPEG images above |
 | `Rejected (...)` | The result from the phone did not match the images on the gateway | Send the reason and the screening ID to support. The images are not affected |
 | `Kept on gateway` | `report.send_to_pacs` is `false` | Download the PDF from the study under **Captures** |
 

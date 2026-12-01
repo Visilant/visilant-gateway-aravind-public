@@ -332,7 +332,7 @@ class Gateway {
 // The documented example (docs/report.md) for the given patient and captures.
 function reportExample({ patient, od, os }) {
     const page = readFileSync(path.join(ROOT, 'docs', 'report.md'), 'utf8');
-    const example = JSON.parse(/### Full example\s+```json\n([\s\S]*?)\n```/.exec(page)[1]);
+    const example = JSON.parse(/### Full example\s+```json\r?\n([\s\S]*?)\r?\n```/.exec(page)[1]);
     return { ...example, generated_at: new Date().toISOString(), patient,
         eyes: { OD: { ...example.eyes.OD, capture_id: od }, OS: { ...example.eyes.OS, capture_id: os } } };
 }

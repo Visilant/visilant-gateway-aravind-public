@@ -7,7 +7,7 @@ import { LOGGER } from '../../tokens';
 import type { Logger } from '../logger';
 import { DicomClient } from './DicomClient';
 import { BIN, LOCAL_TIMEOUT_MS } from './dicom.constants';
-import { DicomJsonDataset, getPersonName, getSequence, getString, Tag } from './dicom.tags';
+import { DicomJsonDataset, getPersonName, getSequence, getString, Tag, toCommandLineTag } from './dicom.tags';
 
 // dcm2json output for one capture is a few kilobytes once pixel data goes to a bulk
 // file, but a large private assessment or a long sequence should not trip the 1 MiB
@@ -238,7 +238,14 @@ export class DicomInspector extends DicomClient {
             // a private temporary copy; the original capture is never modified.
             const metadata = path.join(work, 'metadata.dcm');
             await fs.copyFile(file, metadata);
-            await this.run(BIN.dcmodify, ['-nb', '-e', 'PixelData', metadata], 'dcmodify', LOCAL_TIMEOUT_MS);
+            // The gateway writes no Specific Character Set (0008,0005), and dcm2json
+            // refuses a file that has none as soon as one value holds a character
+            // outside ASCII (a name with an accent). The values are the UTF-8 text the
+            // phone sent, so the private copy is marked as UTF-8 when it says nothing.
+            // A file that does name a character set is left as it is.
+            const declared = await this.run(BIN.dcmdump, ['-q', '+P', toCommandLineTag(Tag.SpecificCharacterSet), metadata], 'dcmdump', LOCAL_TIMEOUT_MS);
+            const assumeUtf8 = declared.trim() === '' ? ['-i', `(${toCommandLineTag(Tag.SpecificCharacterSet)})=ISO_IR 192`] : [];
+            await this.run(BIN.dcmodify, ['-nb', '-e', 'PixelData', ...assumeUtf8, metadata], 'dcmodify', LOCAL_TIMEOUT_MS);
             const json = await this.run(
                 BIN.dcm2json,
                 ['+m', '+b', '+bd', work, metadata],

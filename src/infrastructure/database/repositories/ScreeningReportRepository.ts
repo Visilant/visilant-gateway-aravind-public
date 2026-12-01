@@ -1,5 +1,5 @@
 import { Inject, Service } from 'typedi';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, IsNull, Not } from 'typeorm';
 import { DATABASE } from '../../../tokens';
 import { ScreeningReportEntity } from '../entities';
 
@@ -29,6 +29,11 @@ export class ScreeningReportRepository {
 
     findWaiting(): Promise<ScreeningReportEntity[]> {
         return this.repo.find({ where: { state: 'WAITING' }, order: { received_at: 'ASC' } });
+    }
+
+    // Built reports that have a queue row.
+    findQueued(): Promise<ScreeningReportEntity[]> {
+        return this.repo.find({ where: { state: 'FILED', capture_id: Not(IsNull()) } });
     }
 
     // Declared capture IDs of the photographs that reports still to be built need.

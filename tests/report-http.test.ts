@@ -122,6 +122,14 @@ test('a report sent after registration waits for the captures, is built when the
     expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdfFlatText(pdf.bytes)).toContain(sampleReport().explanation);
 
+    // A file that retention removed is a 404 with a message, never an empty 200.
+    const pdfFile = path.join(directory, 'SYNTH-0001', 'screening-1.report.pdf');
+    await fs.rename(pdfFile, `${pdfFile}.aside`);
+    const gone = await request('/screenings/screening-1/report/pdf');
+    expect(gone.status).toBe(404);
+    expect(gone.json.error).toContain('no longer on disk');
+    await fs.rename(`${pdfFile}.aside`, pdfFile);
+
     expect(await Container.get(SyncWorker).tick()).toEqual({ sent: 3, failed: 0 });
     const done = (await request('/screenings/screening-1')).json.data;
     expect(done).toMatchObject({ state: 'COMPLETED', report: { state: 'SENT' } });

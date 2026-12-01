@@ -166,6 +166,40 @@ describe('DicomInspector.extractScaledJpeg', () => {
     });
 });
 
+// The gateway writes no Specific Character Set, and dcm2json refuses a file without one
+// once a value has a character outside ASCII.
+describe('DicomInspector and the character set', () => {
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    async function calls(dumpOutput: string): Promise<string[][]> {
+        jest.spyOn(fs, 'copyFile').mockResolvedValue();
+        const inspector = new DicomInspector(makeLogger() as never);
+        const seen: string[][] = [];
+        jest.spyOn(inspector as unknown as { run: (bin: string, args: string[]) => Promise<string> }, 'run')
+            .mockImplementation(async (bin: string, args: string[]) => {
+                seen.push([bin, ...args]);
+                return bin === BIN.dcmdump ? dumpOutput : bin === BIN.dcm2json ? JSON.stringify(fixture()) : '';
+            });
+        await inspector.readTags('/abs/capture.dcm');
+        return seen;
+    }
+
+    it('marks its private copy as UTF-8 when the file names no character set', async () => {
+        const [dump, modify, json] = await calls('');
+        expect(dump.slice(0, 4)).toEqual([BIN.dcmdump, '-q', '+P', '0008,0005']);
+        expect(modify.slice(0, 6)).toEqual([BIN.dcmodify, '-nb', '-e', 'PixelData', '-i', '(0008,0005)=ISO_IR 192']);
+        expect(json[0]).toBe(BIN.dcm2json);
+        // Only the private copy is touched, never the capture.
+        for (const call of [dump, modify, json]) expect(call).not.toContain('/abs/capture.dcm');
+    });
+
+    it('leaves a file that names its character set as it is', async () => {
+        const [, modify] = await calls('(0008,0005) CS [ISO_IR 100]');
+        expect(modify).not.toContain('-i');
+        expect(modify.slice(0, 4)).toEqual([BIN.dcmodify, '-nb', '-e', 'PixelData']);
+    });
+});
+
 describe('DicomInspector', () => {
     beforeEach(() => { jest.spyOn(fs, 'copyFile').mockResolvedValue(); });
     afterEach(() => {

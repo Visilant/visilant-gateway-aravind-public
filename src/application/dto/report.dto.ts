@@ -85,7 +85,7 @@ export class ReportEyeDto implements ReportEyeResult {
     @Line(32) bcva!: string;
     @Line(48) quality!: string;
 
-    @IsArray() @ArrayMinSize(REPORT_MODULES.length) @ArrayMaxSize(REPORT_MODULES.length)
+    @IsDefined() @IsArray() @ArrayMinSize(REPORT_MODULES.length) @ArrayMaxSize(REPORT_MODULES.length)
     @ValidateNested({ each: true }) @Type(() => ReportFindingDto) @Validate(EachModuleOnce)
     findings!: ReportFindingDto[];
 }

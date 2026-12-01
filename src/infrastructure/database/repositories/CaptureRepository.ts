@@ -33,6 +33,18 @@ export class CaptureRepository {
         return this.repo.findOneBy({ sop_instance_uid: sopInstanceUid });
     }
 
+    // Removes a screening report's queue row that never reached the archive (PENDING or
+    // FAILED). One conditional statement, so a row the worker has just claimed, or a
+    // photograph, is never removed. Returns whether a row went. Rows of anything that
+    // was sent stay for ever: they are the record of what was sent.
+    async deleteUnsentReport(id: string): Promise<boolean> {
+        const result = await this.repo.createQueryBuilder().delete().from(CaptureEntity)
+            .where('id = :id AND kind = :kind AND status IN (:...statuses)', {
+                id, kind: 'REPORT', statuses: [CaptureStatus.PENDING, CaptureStatus.FAILED],
+            }).execute();
+        return (result.affected ?? 0) === 1;
+    }
+
     findById(id: string): Promise<CaptureEntity | null> {
         return this.repo.findOneBy({ id });
     }

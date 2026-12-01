@@ -108,9 +108,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    jest.restoreAllMocks();
     await database.destroy();
     await fs.rm(root, { recursive: true, force: true });
 });
+
+// Moves the service's clock forward. Only Date.now is replaced; timestamps written to
+// the database stay real.
+function later(minutes: number): void {
+    const real = Date.now.bind(Date);
+    const base = jest.isMockFunction(Date.now) ? Date.now() : real();
+    jest.spyOn(Date, 'now').mockReturnValue(base + minutes * 60_000);
+}
 
 describe('a report that arrives before its captures', () => {
     it('is stored, waits, and is built when the last capture is accepted', async () => {
@@ -295,11 +304,46 @@ describe('when the report cannot be built on this box', () => {
         expect(status.state).toBe('WAITING');
         expect(await reports.find(SCREENING)).toMatchObject({ render_attempts: 1, last_error: 'DICOM report photo scale failed: magick not found' });
         expect(await storage.exists(keys().result)).toBe(true);
-        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('report build attempt 1 of 5 failed'));
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(`report build attempt 1 of ${MAX_RENDER_ATTEMPTS} failed; it is tried again in 5 minutes`));
 
+        // Not due yet: nothing is tried, whatever asks.
+        await service.sweep(); await service.captureAccepted(SCREENING);
+        expect((await service.statusFor(SCREENING))?.state).toBe('WAITING');
+        expect(inspector.extractScaledJpeg).toHaveBeenCalledTimes(1);
+
+        later(5);
         await service.sweep();
         expect((await service.statusFor(SCREENING))?.state).toBe('PENDING');
         expect(await reportRows()).toHaveLength(1);
+    });
+
+    it('waits longer after each failure, up to an hour, and covers about eight hours in all', async () => {
+        await register(); await acceptAll();
+        builder.buildEncapsulatedPdf.mockRejectedValue(new Error('DICOM dcmencap failed: disk full'));
+        await service.submit(SCREENING, sampleReport(), null);
+        const waits: number[] = [];
+        for (let attempt = 2; attempt <= MAX_RENDER_ATTEMPTS; attempt++) {
+            let waited = 0;
+            while ((await reports.find(SCREENING))?.render_attempts === attempt - 1 && (await reports.find(SCREENING))?.state === 'WAITING') {
+                later(5); waited += 5;
+                await service.sweep();
+            }
+            waits.push(waited);
+        }
+        expect(waits.slice(0, 5)).toEqual([5, 10, 20, 40, 60]);
+        expect(waits.every(wait => wait <= 60)).toBe(true);
+        expect(waits.reduce((sum, wait) => sum + wait, 0)).toBeGreaterThanOrEqual(7 * 60);
+        expect((await service.statusFor(SCREENING))?.state).toBe('FAILED');
+    });
+
+    it('tries a waiting report at once after a restart', async () => {
+        await register(); await acceptAll();
+        inspector.extractScaledJpeg.mockRejectedValueOnce(new Error('DICOM report photo scale failed: magick not found'));
+        await service.submit(SCREENING, sampleReport(), null);
+        build(); // a new process: the wait was only in memory, the attempt count is not
+        await service.sweep();
+        expect((await service.statusFor(SCREENING))?.state).toBe('PENDING');
+        expect((await reports.find(SCREENING))?.render_attempts).toBe(1);
     });
 
     it('gives up after the last attempt and leaves no patient data behind', async () => {
@@ -307,13 +351,13 @@ describe('when the report cannot be built on this box', () => {
         builder.buildEncapsulatedPdf.mockRejectedValue(new Error('DICOM pdf2dcm failed: pdf2dcm not found'));
 
         await service.submit(SCREENING, sampleReport(), null);
-        for (let attempt = 2; attempt <= MAX_RENDER_ATTEMPTS; attempt++) await service.sweep();
+        for (let attempt = 2; attempt <= MAX_RENDER_ATTEMPTS; attempt++) { later(60); await service.sweep(); }
 
         expect(await service.statusFor(SCREENING)).toMatchObject({ state: 'FAILED', reason: 'render_failed', gateway_capture_id: null });
         expect((await reports.find(SCREENING))?.render_attempts).toBe(MAX_RENDER_ATTEMPTS);
         for (const key of Object.values(keys())) expect(await storage.exists(key)).toBe(false);
         expect(await reportRows()).toHaveLength(0);
-        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('could not be built after 5 attempts'));
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(`could not be built after ${MAX_RENDER_ATTEMPTS} attempts`));
         builder.buildEncapsulatedPdf.mockClear();
         await service.sweep();
         expect(builder.buildEncapsulatedPdf).not.toHaveBeenCalled();
@@ -349,7 +393,33 @@ describe('when the report cannot be built on this box', () => {
         await expect(service.sweep()).resolves.toBeUndefined();
         await expect(service.captureAccepted(null)).resolves.toBeUndefined();
         expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SQLITE_BUSY'));
-        jest.restoreAllMocks();
+    });
+
+    // The object is queued and on its way; only the last write to the report row failed.
+    it('does not count or clean up a build whose object was already queued', async () => {
+        await register(); await acceptAll();
+        const update = reports.update.bind(reports);
+        jest.spyOn(reports, 'update').mockImplementationOnce(async () => { throw new Error('SQLITE_BUSY'); });
+
+        await expect(service.submit(SCREENING, sampleReport(), null)).rejects.toThrow('SQLITE_BUSY');
+
+        expect(await reportRows()).toHaveLength(1);
+        expect(await storage.exists(keys().dicom)).toBe(true);
+        expect(await storage.exists(keys().pdf)).toBe(true);
+        expect(await reports.find(SCREENING)).toMatchObject({ state: 'WAITING', render_attempts: 0 });
+        // The phone's retry of the same result, or the next sweep, adopts it.
+        jest.spyOn(reports, 'update').mockImplementation(update);
+        expect((await service.submit(SCREENING, sampleReport(), null)).state).toBe('PENDING');
+        expect(builder.buildEncapsulatedPdf).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes what an interrupted write left behind', async () => {
+        await register(); await acceptAll();
+        await storage.write(`${keys().result}.partial`, 'half a result with a name');
+        await storage.write(`${keys().pdf}.partial`, 'half a PDF');
+        await service.submit(SCREENING, sampleReport(), null);
+        const left = await fs.readdir(path.join(root, ORDER.accession_number));
+        expect(left.filter(name => name.includes('.report.')).sort()).toEqual([`${SCREENING}.report.dcm`, `${SCREENING}.report.pdf`]);
     });
 });
 
@@ -403,6 +473,61 @@ describe('report.send_to_pacs off', () => {
         expect(await storage.exists(keys().dicom)).toBe(false);
         expect(await storage.exists(keys().result)).toBe(false);
         expect(await service.pdfPath(SCREENING)).toBe(storage.absolutePath(keys().pdf));
+    });
+});
+
+describe('report.send_to_pacs turned off after reports were queued', () => {
+    async function queued(): Promise<string> {
+        await register(); await acceptAll();
+        await service.submit(SCREENING, sampleReport(), null);
+        return (await reportRows())[0].id;
+    }
+
+    it('takes a report the PACS refused out of the queue, keeps its PDF, and health recovers', async () => {
+        const id = await queued();
+        await captures.markAttemptFailed(id, 3, 'the PACS refused the SOP class', null);
+        expect((await captures.countByStatus()).FAILED).toBe(1);
+
+        build({ report: { send_to_pacs: false } }); // the restart after the config edit
+        await service.sweep();
+
+        expect(await service.statusFor(SCREENING)).toMatchObject({ state: 'STORED', reason: null, gateway_capture_id: null });
+        expect(await captures.findById(id)).toBeNull();
+        expect((await captures.countByStatus()).FAILED).toBe(0);
+        expect(await storage.exists(keys().dicom)).toBe(false);
+        expect(await service.pdfPath(SCREENING)).toBe(storage.absolutePath(keys().pdf));
+    });
+
+    it('takes a report that is still waiting to be sent out of the queue', async () => {
+        const id = await queued();
+        build({ report: { send_to_pacs: false } });
+        await service.sweep();
+        expect((await service.statusFor(SCREENING))?.state).toBe('STORED');
+        expect(await captures.findById(id)).toBeNull();
+    });
+
+    it('leaves a report that reached the PACS, one being sent, and every photograph alone', async () => {
+        const id = await queued();
+        await captures.markSent(id, new Date().toISOString());
+        build({ report: { send_to_pacs: false } });
+        await service.sweep();
+        expect((await service.statusFor(SCREENING))?.state).toBe('SENT');
+        expect((await captures.findById(id))?.status).toBe('SENT');
+
+        await database.query(`UPDATE capture SET status = 'SENDING' WHERE id = ?`, [id]);
+        await service.sweep();
+        expect((await captures.findById(id))?.status).toBe('SENDING');
+        // The conditional delete never matches a photograph, whatever its state.
+        await captures.markAttemptFailed('gw-capture-od-blue', 3, 'refused', null);
+        expect(await captures.deleteUnsentReport('gw-capture-od-blue')).toBe(false);
+        expect(await captures.findById('gw-capture-od-blue')).not.toBeNull();
+    });
+
+    it('does nothing while the switch is on', async () => {
+        const id = await queued();
+        await captures.markAttemptFailed(id, 3, 'refused', null);
+        await service.sweep();
+        expect(await service.statusFor(SCREENING)).toMatchObject({ state: 'FAILED', reason: 'delivery_failed' });
     });
 });
 

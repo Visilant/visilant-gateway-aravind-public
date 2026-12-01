@@ -44,8 +44,12 @@ export interface ReportStatus {
 // The long edge of each photograph in the PDF, in pixels.
 export const REPORT_PHOTO_LONG_EDGE = 1024;
 // A build that fails for a reason on this box (a missing tool, a full disk) is tried
-// again by the next sweep, this many times in all.
-export const MAX_RENDER_ATTEMPTS = 5;
+// again this many times in all, with a wait that doubles from five minutes to an hour:
+// about eight hours, the same order as the image queue gives a PACS outage. The phone
+// drops its copy of the result once the gateway has it, so giving up loses the report.
+export const MAX_RENDER_ATTEMPTS = 12;
+const RETRY_BASE_MS = 5 * 60_000;
+const RETRY_CAP_MS = 60 * 60_000;
 
 const RELEASED_MESSAGE = 'This screening was released at the gateway. Its report was not filed.';
 const DIFFERENT_MESSAGE = 'A different report is already filed for this screening. The gateway keeps the first one.';
@@ -70,6 +74,10 @@ export class ReportService {
     // One report operation at a time. The gateway is a single process, a build runs two
     // image conversions and a PDF render, and the box is small.
     private chain: Promise<unknown> = Promise.resolve();
+    // When a report whose build failed may be tried again. Only in memory on purpose:
+    // after a restart every waiting report is tried at once, which is what is wanted
+    // when somebody has just repaired the box. The attempt count is in the database.
+    private readonly retryAfter = new Map<string, number>();
 
     constructor(
         @Inject(CONFIG) private readonly config: GatewayConfig,
@@ -106,6 +114,7 @@ export class ReportService {
             // result on disk. The phone's retry, which this is, puts it back.
             if (existing.state === 'WAITING' && !await this.storage.exists(keys.result)) {
                 await this.storage.write(keys.result, JSON.stringify(report));
+                this.retryAfter.delete(screeningId);
             }
             return;
         }
@@ -147,6 +156,11 @@ export class ReportService {
     // finishes a report after a power cut, cancels one whose screening was released, and
     // retries a build that failed.
     async sweep(): Promise<void> {
+        if (!this.config.report.send_to_pacs) {
+            await this.serial(() => this.withdrawUnsent()).catch((err: unknown) => {
+                this.logger.error(`could not take unsent reports out of the queue (report.send_to_pacs is off); it is tried again later: ${message(err)}`);
+            });
+        }
         for (const report of await this.reports.findWaiting()) {
             await this.attempt(report.screening_id).catch((err: unknown) => {
                 this.logger.error(`screening ${report.screening_id}: report sweep failed; it is tried again later: ${message(err)}`);
@@ -173,6 +187,25 @@ export class ReportService {
             throw new ReportPdfUnavailableError(report.state === 'FILED' ? 'The report file is no longer on disk.' : 'The report is not built.');
         }
         return this.storage.absolutePath(key);
+    }
+
+    // report.send_to_pacs is off, so a report that is still queued, or parked as FAILED,
+    // will not be sent. Take it out of the queue and keep its PDF: it stops retrying
+    // against a PACS that refuses it, and stops counting as a failed capture in /health.
+    // A row that is being sent or was sent is left alone.
+    private async withdrawUnsent(): Promise<void> {
+        for (const report of await this.reports.findQueued()) {
+            const capture = await this.captures.findById(report.capture_id!);
+            if (capture) {
+                // Conditional on the row still being unsent: the worker may have claimed it.
+                if (!await this.captures.deleteUnsentReport(capture.id)) continue;
+                await this.storage.remove(capture.dicom_path).catch((err: unknown) => {
+                    this.logger.error(`screening ${report.screening_id}: could not remove the withdrawn report's DICOM file: ${message(err)}`);
+                });
+            }
+            await this.reports.update(report.screening_id, { capture_id: null });
+            this.logger.info(`screening ${report.screening_id}: report.send_to_pacs is off; its report was taken out of the queue and is kept on the gateway`);
+        }
     }
 
     private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -207,6 +240,7 @@ export class ReportService {
         const declared = JSON.parse(manifest.capture_ids) as string[];
         const accepted = new Set((await this.screenings.capturesOf([screeningId])).map(capture => capture.client_capture_id));
         if (!declared.every(id => accepted.has(id))) return; // captures still to arrive
+        if (Date.now() < (this.retryAfter.get(screeningId) ?? 0)) return; // a failed build, not due yet
 
         try {
             await this.build(report, manifest, declared);
@@ -216,14 +250,20 @@ export class ReportService {
                 this.logger.warn(`screening ${screeningId}: report rejected (${err.reason}); no PDF is filed. See docs/report.md for the reasons.`);
                 return;
             }
+            // The object was queued and only the last write failed: it is on its way.
+            // Nothing here may be counted as a failed build or removed; the next look
+            // at this report adopts the queued object.
+            if (await this.captures.findBySopInstanceUid(this.sopInstanceUid(screeningId))) throw err;
             const attempts = report.render_attempts + 1;
             if (attempts >= MAX_RENDER_ATTEMPTS) {
                 await this.finish(report, manifest, { state: 'FAILED', reason: 'render_failed', render_attempts: attempts, last_error: message(err) }, true);
                 this.logger.error(`screening ${screeningId}: the report could not be built after ${attempts} attempts and is given up: ${message(err)}`);
                 return;
             }
+            const wait = Math.min(RETRY_BASE_MS * 2 ** (attempts - 1), RETRY_CAP_MS);
+            this.retryAfter.set(screeningId, Date.now() + wait);
             await this.reports.update(screeningId, { render_attempts: attempts, last_error: message(err) });
-            this.logger.error(`screening ${screeningId}: report build attempt ${attempts} of ${MAX_RENDER_ATTEMPTS} failed; it is tried again: ${message(err)}`);
+            this.logger.error(`screening ${screeningId}: report build attempt ${attempts} of ${MAX_RENDER_ATTEMPTS} failed; it is tried again in ${Math.round(wait / 60_000)} minutes: ${message(err)}`);
         }
     }
 
@@ -332,8 +372,11 @@ export class ReportService {
     // held for this report are handed back to the retention setting.
     private async finish(report: ScreeningReportEntity, manifest: ScreeningEntity, changes: Partial<ScreeningReportEntity>, discard = false): Promise<void> {
         await this.reports.update(report.screening_id, changes);
+        this.retryAfter.delete(report.screening_id);
         const keys = reportFileKeys(manifest.accession_number, report.screening_id);
-        for (const key of discard ? [keys.result, keys.pdf, keys.dicom] : [keys.result]) {
+        // The ".partial" names are what a write interrupted by a power cut leaves behind.
+        const working = [keys.result, `${keys.result}.partial`, `${keys.pdf}.partial`];
+        for (const key of discard ? [...working, keys.pdf, keys.dicom] : working) {
             await this.storage.remove(key).catch((err: unknown) => {
                 this.logger.error(`screening ${report.screening_id}: could not remove a report working file: ${message(err)}`);
             });

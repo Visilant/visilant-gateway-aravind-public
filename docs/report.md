@@ -174,7 +174,7 @@ when no result was sent.
 | `SENDING` | Being sent | No |
 | `SENT` | The PACS confirmed it | Yes |
 | `STORED` | The PDF is built and kept on the gateway; `report.send_to_pacs` is off | Yes |
-| `FAILED` | `reason` `delivery_failed`: the PACS did not take it after `max_send_attempts`. An operator can press **Retry** on its queue row. `reason` `render_failed`: the gateway could not build it after five attempts | Until retried |
+| `FAILED` | `reason` `delivery_failed`: the PACS did not take it after `max_send_attempts`. An operator can press **Retry** on its row under **Queue**. `reason` `render_failed`: the gateway could not build it in twelve attempts over about eight hours, and gave up | `delivery_failed` until retried; `render_failed` yes |
 | `REJECTED` | The result does not match the captures the gateway holds. `reason` says how | Yes |
 | `CANCELLED` | The screening was released before the PDF was built | Yes |
 
@@ -236,7 +236,8 @@ at the longest allowed text.
 The PDF is made with **pdfkit**, in JavaScript, with no browser. The font is Arimo
 (the metrics of Arial), embedded, from the `@expo-google-fonts/arimo` package. A
 character that the font does not have (for example a name in Tamil script) prints as
-`�`, and the gateway logs how many there were, never the text.
+`�`, and the gateway logs how many there were, never the text. Latin letters with
+accents print as they are.
 
 The same result and the same two scaled photographs always give the same bytes: the
 document dates are `generated_at`, the file is written uncompressed, and nothing random
@@ -277,8 +278,9 @@ them (about 0.1 to 0.5 MB each).
 | Power cut after the result is stored | At start-up and every five minutes, every `WAITING` report is looked at again and built if its captures are all there |
 | Power cut while the PDF is being built | The files have fixed names, so the next attempt overwrites them. One report object per screening, always with the same SOP Instance UID |
 | The stored result file is lost or damaged | The build fails with "the phone must send the report again". The phone's retry of the same result writes the file again |
-| A tool is missing or fails (ImageMagick, `dcmencap`) | The attempt is counted and logged, and tried again at the next check. After five attempts the report is `FAILED` (`render_failed`) and its files are removed |
-| The PACS refuses the object | The queue retries with back-off, then parks the row as `FAILED`. The screening is not affected. For a PACS that never accepts this SOP class, set `report.send_to_pacs` to `false` |
+| A tool is missing or fails (ImageMagick, `dcmencap`), or the disk is full | The attempt is counted and logged, and tried again after a wait that doubles from five minutes to an hour. A restart tries at once. After twelve attempts, about eight hours, the report is `FAILED` (`render_failed`) and its files are removed. The phone no longer has the result by then, so that report is lost |
+| The PACS refuses the object | The queue retries with back-off, then parks the row as `FAILED`. The screening is not affected. For a PACS that never accepts this SOP class, set `report.send_to_pacs` to `false` and restart |
+| `report.send_to_pacs` is turned off while reports are queued or `FAILED` | At the next start, and every five minutes, each report that has not reached the PACS is taken out of the queue. Its PDF stays, its state becomes `STORED`, and it no longer counts in `/health`. A report that was sent stays `SENT` |
 | The screening is released or expires | A `WAITING` report becomes `CANCELLED` and its stored result is removed. A report already queued goes to the PACS |
 
 ## `GET /screenings/:id/report/pdf`
@@ -290,7 +292,7 @@ The rendered PDF (`application/pdf`, `Cache-Control: no-store`), for the operato
 
 | Key | Default | Purpose |
 |---|---|---|
-| `report.send_to_pacs` | `true` | `false`: the PDF is rendered and kept on the gateway, not wrapped and not sent. The report's state is `STORED`. Turning it on later does not send the reports already stored |
+| `report.send_to_pacs` | `true` | `false`: the PDF is rendered and kept on the gateway, not wrapped and not sent. The report's state is `STORED`. Reports still queued or `FAILED` when it is turned off become `STORED` too. Turning it on later does not send the reports already stored |
 
 ## Changing the contract
 

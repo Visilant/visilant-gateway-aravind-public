@@ -12,6 +12,54 @@ import { pdfFlatText, readyAssessment, sampleReport } from './report-fixtures';
 const nativeTest = process.env.TEST_DCMTK === '1' ? test : test.skip;
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
+// The gateway writes no Specific Character Set, and dcm2json alone refuses such a file as
+// soon as a name has an accent. The report must still be built, with the same bytes for
+// the name as the photograph has. (Checked here where the tools take UTF-8 arguments;
+// what a Windows code page does to them is not covered by this test.)
+nativeTest('reads a photograph with names outside ASCII and files its report under the same name', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'visilant-report-names-'));
+    try {
+        const builder = new DicomBuilder(logger as never);
+        const inspector = new DicomInspector(logger as never);
+        const jpeg = path.join(directory, 'eye.jpg'), image = path.join(directory, 'eye.dcm');
+        execFileSync('magick', ['-size', '640x480', 'gradient:#C89F78-#5A3A1E', '-interlace', 'none', jpeg]);
+        const names = { patientName: 'MÜLLER^ZOË', referringPhysician: 'GARCÍA^JOSÉ', studyDescription: 'Segmento anterior, cámara' };
+        await builder.build(jpeg, {
+            ...names, patientId: 'SYNTHETIC-2', studyInstanceUid: '1.2.826.0.1.3680043.10.1338.999.2', seriesInstanceUid: '1.2.826.0.1.3680043.10.1338.999.2.1',
+            sopInstanceUid: '1.2.826.0.1.3680043.10.1338.999.2.1.1', seriesNumber: 1, instanceNumber: 1, laterality: 'R', captureLight: 'WHITE',
+            illumination: DIFFUSE_ILLUMINATION, lightPathFilter: NO_FILTER, aiAssessment: readyAssessment('mature'),
+        }, image);
+        const before = await fs.readFile(image);
+
+        const source = await inspector.readReportSource(image);
+        expect(source).toMatchObject({ ...names, patientId: 'SYNTHETIC-2', laterality: 'R' });
+        expect(source.assessment?.status).toBe('ready');
+        expect((await inspector.readTags(image)).patient_name).toBe('MÜLLER^ZOË');
+        expect(await fs.readFile(image)).toEqual(before); // the capture itself is never changed
+
+        const pdfPath = path.join(directory, 'report.pdf'), report = path.join(directory, 'report.dcm');
+        const result = sampleReport();
+        result.patient.name = 'Zoë Müller';
+        const { pdf, unprintable } = await new ReportPdfRenderer().render(result, {
+            OD: await inspector.extractScaledJpeg(image, 1024), OS: await inspector.extractScaledJpeg(image, 1024),
+        });
+        expect(unprintable).toBe(0);
+        await fs.writeFile(pdfPath, pdf);
+        await builder.buildEncapsulatedPdf(pdfPath, {
+            patientName: source.patientName ?? undefined, patientId: source.patientId ?? undefined,
+            studyInstanceUid: source.studyInstanceUid!, seriesInstanceUid: '1.2.826.0.1.3680043.10.1338.999.2.9', sopInstanceUid: '1.2.826.0.1.3680043.10.1338.999.2.9.1',
+            referringPhysician: source.referringPhysician ?? undefined, studyDescription: source.studyDescription ?? undefined,
+            seriesNumber: REPORT_SERIES_NUMBER, instanceNumber: 1,
+        }, report);
+        // The same bytes in both objects, so the PACS sees one patient and one study.
+        const raw = (file: string, tag: string) => execFileSync('dcmdump', ['-q', '+P', tag, file]).toString('latin1').replace(/#.*$/gm, '').trim();
+        for (const tag of ['0010,0010', '0008,0090', '0008,1030']) expect(raw(report, tag)).toBe(raw(image, tag));
+        expect(logger.error).not.toHaveBeenCalled();
+    } finally {
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+}, 60_000);
+
 nativeTest('renders a report from real photographs and wraps it as Encapsulated PDF in their study', async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'visilant-report-dicom-'));
     try {

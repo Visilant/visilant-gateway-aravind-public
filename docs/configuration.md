@@ -29,7 +29,7 @@ and use `"scheduled_station_ae": "VISILANT"`. See [development.md](development.m
 | `mwl` | Required DICOM worklist connection. |
 | `store` | Required DICOM archive connection. |
 | `telemetry` | Optional; off when absent. See [Telemetry](#telemetry). |
-| `report` | Optional. `report.send_to_pacs` (`true`): send each screening report PDF to the PACS as an Encapsulated PDF object. `false` keeps the PDFs on the gateway only, for a site whose PACS refuses that SOP class; nothing removes them then. See [report.md](report.md). |
+| `report` | Optional. `report.send_to_pacs` (`true`): send each screening report PDF to the PACS as an Encapsulated PDF object. `false` keeps the PDFs on the gateway only, for a site whose PACS refuses that SOP class; nothing removes them then, and reports still queued or `FAILED` are taken out of the queue at the next start. See [report.md](report.md). |
 
 Each DICOM connection requires `host`, positive integer `port`, `called_ae` (the remote
 AE), and `calling_ae` (this gateway). AE titles are limited to 16 characters.

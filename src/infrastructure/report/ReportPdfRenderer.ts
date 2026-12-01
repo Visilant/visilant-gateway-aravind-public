@@ -1,5 +1,4 @@
 import { readFileSync } from 'fs';
-import PDFDocument from 'pdfkit';
 import { Service } from 'typedi';
 import { REPORT_EYES, type ReportEye, type ScreeningReport } from '../../domain/report';
 import { LOGO_GLYPH_FILL, LOGO_GLYPH_PATH, LOGO_TILE, LOGO_VIEWBOX } from './logo';
@@ -19,15 +18,20 @@ export const REPORT_TITLE = 'Visilant screening report';
 // Arimo has the metrics of Arial, which the sample report uses, and is embedded in the
 // PDF, so the page looks the same in every viewer. The files ship in the npm package, so
 // they are in the Windows bundle without a packaging step.
-const FONT_FILES = {
-    regular: require.resolve('@expo-google-fonts/arimo/400Regular/Arimo_400Regular.ttf'),
-    bold: require.resolve('@expo-google-fonts/arimo/700Bold/Arimo_700Bold.ttf'),
-} as const;
-type FontName = keyof typeof FONT_FILES;
-let fontData: Record<FontName, Buffer> | null = null;
-function fonts(): Record<FontName, Buffer> {
-    fontData ??= { regular: readFileSync(FONT_FILES.regular), bold: readFileSync(FONT_FILES.bold) };
-    return fontData;
+//
+// pdfkit and the fonts are loaded at the first render, not when this module is imported.
+// The whole gateway imports this module at start-up; a problem with either package must
+// cost a report, never the start of the gateway.
+type FontName = 'regular' | 'bold';
+interface Fonts { path: string; data: Record<FontName, Buffer> }
+let loadedFonts: Fonts | null = null;
+function fonts(): Fonts {
+    if (!loadedFonts) {
+        const regular = require.resolve('@expo-google-fonts/arimo/400Regular/Arimo_400Regular.ttf');
+        const bold = require.resolve('@expo-google-fonts/arimo/700Bold/Arimo_700Bold.ttf');
+        loadedFonts = { path: regular, data: { regular: readFileSync(regular), bold: readFileSync(bold) } };
+    }
+    return loadedFonts;
 }
 
 // All lengths are PDF points (1/72 inch). A4 is 595.28 x 841.89.
@@ -66,7 +70,9 @@ export interface RenderOptions {
 @Service()
 export class ReportPdfRenderer {
     // `photos` are upright JPEG files without EXIF data, already scaled for the page.
-    render(report: ScreeningReport, photos: Record<ReportEye, Buffer>, options: RenderOptions = {}): Promise<RenderedReport> {
+    async render(report: ScreeningReport, photos: Record<ReportEye, Buffer>, options: RenderOptions = {}): Promise<RenderedReport> {
+        const { default: PDFDocument } = await import('pdfkit');
+        const font = fonts();
         return new Promise<RenderedReport>((resolve, reject) => {
             try {
                 const created = new Date(report.generated_at);
@@ -77,7 +83,7 @@ export class ReportPdfRenderer {
                     pdfVersion: '1.4',
                     lang: 'en',
                     displayTitle: true,
-                    font: FONT_FILES.regular,
+                    font: font.path,
                     info: {
                         Title: REPORT_TITLE, Author: 'Visilant', Creator: 'Visilant gateway', Producer: 'Visilant gateway (PDFKit)',
                         CreationDate: created, ModDate: created,
@@ -94,7 +100,7 @@ export class ReportPdfRenderer {
                 });
                 // The first page exists already; any further page means the layout overflowed.
                 doc.on('pageAdded', () => { pages++; });
-                new Page(doc, count => { unprintable += count; }).draw(report, photos, options);
+                new Page(doc, font.data, count => { unprintable += count; }).draw(report, photos, options);
                 doc.end();
             } catch (err) {
                 reject(err instanceof Error ? err : new Error(String(err)));
@@ -106,9 +112,9 @@ export class ReportPdfRenderer {
 class Page {
     private readonly glyphs: Glyphs | null;
 
-    constructor(private readonly doc: PDFKit.PDFDocument, private readonly countUnprintable: (count: number) => void) {
-        doc.registerFont('regular', fonts().regular);
-        doc.registerFont('bold', fonts().bold);
+    constructor(private readonly doc: PDFKit.PDFDocument, fontData: Record<FontName, Buffer>, private readonly countUnprintable: (count: number) => void) {
+        doc.registerFont('regular', fontData.regular);
+        doc.registerFont('bold', fontData.bold);
         doc.font('regular');
         // The embedded font object, used only to ask which characters it can draw.
         const face = (doc as unknown as { _font?: { font?: Partial<Glyphs> } })._font?.font;

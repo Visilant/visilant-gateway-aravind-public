@@ -197,8 +197,8 @@ example, is in [report.md](report.md).
 - Send it right after registration, before the captures. The gateway builds the PDF when
   the screening's last declared capture is accepted.
 - 200 returns the report status: `state` is `WAITING`, `PENDING`, `SENDING`, `SENT`,
-  `STORED`, `FAILED`, `REJECTED` or `CANCELLED`, with a `reason` for the last three kinds
-  of problem. The same status is the `report` field of the screening status.
+  `STORED`, `FAILED`, `REJECTED` or `CANCELLED`. `FAILED` and `REJECTED` come with a
+  `reason`. The same status is the `report` field of the screening status.
 - The same result again returns 200 and changes nothing. A different result for the same
   screening, or a released screening, returns 409. An unknown screening returns 404.
 - The gateway checks the result against the captures it holds (the two photographs

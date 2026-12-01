@@ -180,7 +180,13 @@ declared captures and does not take part in `COMPLETED`.
 Some PACS do not accept Encapsulated PDF Storage. The association then fails for this
 object only, the row ends as `FAILED` and `/health` reports it. Set
 `report.send_to_pacs` to `false` on such a site: the PDF is then rendered and kept under
-`storage_root`, and nothing is wrapped or sent.
+`storage_root`, and nothing is wrapped or sent. Reports already queued or `FAILED` are
+taken out of the queue at the next start, and their PDFs are kept.
+
+The gateway writes no Specific Character Set (0008,0005), in the photographs or in the
+report. Text values are the UTF-8 the phone sent. To read a photograph back, the gateway
+marks its own temporary copy as UTF-8 (`ISO_IR 192`) when the file names no character
+set, because `dcm2json` refuses such a file once a name has a letter outside ASCII.
 
 ## Delivery to the PACS
 
@@ -214,7 +220,9 @@ When the gateway starts, rows left in `SENDING` (for example after a power cut) 
 | `KEEP` (default) | Keep the newest `retention_keep_count` (default 10) sent files, delete older sent files |
 | `DELETE_ON_SENT` | Delete the file as soon as the PACS confirms it |
 
-Rows are never deleted. They are the record of what was sent.
+Rows are never deleted. They are the record of what was sent. The one row that can go is
+a screening report's row that never reached the PACS, when `report.send_to_pacs` is
+turned off ([report.md](report.md#when-things-go-wrong)).
 
 A screening report's PDF is removed together with its DICOM file.
 

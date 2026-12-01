@@ -60,11 +60,17 @@ export class ScreeningController {
     async reportPdf(@Param('id') id: string, @Res() res: Response) {
         try {
             const stream = createReadStream(await this.reports.pdfPath(id));
-            stream.on('error', () => {
-                if (!res.headersSent) res.status(404).json({ error: 'file no longer on disk' }); else res.destroy();
+            // Headers go out only once the file is open: retention can remove it between
+            // the service's check and here, and that must be a 404, not an empty 200.
+            await new Promise<void>((resolve, reject) => {
+                stream.once('open', () => resolve());
+                stream.once('error', () => reject(new NotFoundError('The report file is no longer on disk.')));
             });
+            stream.on('error', () => res.destroy());
             res.on('close', () => stream.destroy());
             res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="screening-report.pdf"', 'Cache-Control': 'no-store' });
+            // Sent now, as the DICOM download does: the server's fallback for an
+            // unanswered request would otherwise turn this into a 404.
             res.flushHeaders();
             stream.pipe(res);
             return res;
