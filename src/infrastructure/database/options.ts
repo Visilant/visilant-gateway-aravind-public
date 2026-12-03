@@ -1,6 +1,12 @@
 import path from 'path';
 import type { BetterSqlite3ConnectionOptions } from 'typeorm/driver/better-sqlite3/BetterSqlite3ConnectionOptions';
-import { CaptureEntity, ScreeningEntity, SettingEntity, TelemetryEventEntity, UserEntity } from './entities';
+import {
+    CaptureEntity,
+    ScreeningEntity,
+    SettingEntity,
+    TelemetryEventEntity,
+    UserEntity,
+} from './entities';
 
 // Resolves to ./migrations in source and build/migrations once compiled.
 const MIGRATIONS_GLOB = path.join(__dirname, '../../../migrations/*.{ts,js}');
@@ -21,7 +27,7 @@ export function buildDataSourceOptions(databasePath: string): BetterSqlite3Conne
         entities: [CaptureEntity, ScreeningEntity, SettingEntity, TelemetryEventEntity, UserEntity],
         migrations: [MIGRATIONS_GLOB],
         synchronize: false,
-        prepareDatabase: (db) => {
+        prepareDatabase: db => {
             db.pragma('auto_vacuum = INCREMENTAL');
             db.pragma('journal_mode = WAL');
             db.pragma('foreign_keys = ON');

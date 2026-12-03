@@ -1,26 +1,38 @@
+// Screening = the gateway-side record of one worklist order and the captures declared for it.
+// Registers manifests, validates uploads against them, decides completion from confirmed C-STORE
+// acks (written by SyncWorker), and releases or expires screenings that cannot finish.
 import { Inject, Service } from 'typedi';
 import type { GatewayConfig } from '../../config';
 import type { Logger } from '../../infrastructure/logger';
 import { CONFIG, LOGGER } from '../../tokens';
-import { CaptureStatus, ReleaseReason, ScreeningEntity } from '../../infrastructure/database/entities';
-import { ScreeningCaptureRow, ScreeningRepository } from '../../infrastructure/database/repositories/ScreeningRepository';
+import {
+    CaptureStatus,
+    ReleaseReason,
+    ScreeningEntity,
+} from '../../infrastructure/database/entities';
+import {
+    ScreeningCaptureRow,
+    ScreeningRepository,
+} from '../../infrastructure/database/repositories/ScreeningRepository';
 import type { RegisterScreeningDto } from '../dto/screening.dto';
 import type { WorklistEntryDto } from '../dto';
 import { orderKey, sourceScope } from './screeningIdentity';
 
 // Domain errors. The controllers map them to HTTP status codes.
-export class ScreeningConflictError extends Error {}          // 409
-export class ScreeningNotFoundError extends Error {}          // 404
-export class CaptureScreeningMismatchError extends Error {}   // 400
+export class ScreeningConflictError extends Error {} // 409
+export class ScreeningNotFoundError extends Error {} // 404
+export class CaptureScreeningMismatchError extends Error {} // 400
 
-export type ScreeningState = 'UPLOAD_PENDING' | 'AWAITING_PACS' | 'NEEDS_ATTENTION' | 'COMPLETED' | 'RELEASED';
+export type ScreeningState =
+    'UPLOAD_PENDING' | 'AWAITING_PACS' | 'NEEDS_ATTENTION' | 'COMPLETED' | 'RELEASED';
 
 // Who released a screening when nobody did: the inactivity backstop.
 export const EXPIRY_ACTOR = 'system:expiry';
 // Only these can expire. AWAITING_PACS has every image and is waiting on the archive.
 const EXPIRABLE: readonly ScreeningState[] = ['UPLOAD_PENDING', 'NEEDS_ATTENTION'];
 const DAY_MS = 86_400_000;
-const RELEASED_MESSAGE = 'This screening was released at the gateway. Start a new screening for this order.';
+const RELEASED_MESSAGE =
+    'This screening was released at the gateway. Start a new screening for this order.';
 const DELIVERED_MESSAGE = 'Screening is already delivered to PACS and cannot be released.';
 
 // Released screenings are listed this long after release: long enough for a phone to
@@ -50,7 +62,13 @@ export class ScreeningService {
     ) {}
 
     // screening_release: GET /screenings?view=all exists and can report RELEASED.
-    capability() { return { screening_delivery: 1, screening_release: 1, source_scope: sourceScope(this.config) }; }
+    capability() {
+        return {
+            screening_delivery: 1,
+            screening_release: 1,
+            source_scope: sourceScope(this.config),
+        };
+    }
 
     async register(input: RegisterScreeningDto): Promise<ScreeningStatus> {
         const ids = JSON.stringify([...input.capture_ids].sort());
@@ -59,7 +77,14 @@ export class ScreeningService {
         // was registered under, so it still succeeds after the worklist source changed.
         const existing = await this.repository.find(input.id);
         if (existing) {
-            if (!sameManifest(existing, input.source_scope, orderKey(input.source_scope, input.order), ids)) {
+            if (
+                !sameManifest(
+                    existing,
+                    input.source_scope,
+                    orderKey(input.source_scope, input.order),
+                    ids,
+                )
+            ) {
                 throw new ScreeningConflictError('Screening manifest is immutable.');
             }
             // Same answer as an upload to it, so a phone that never learned of the release is told now.
@@ -68,30 +93,49 @@ export class ScreeningService {
         }
 
         const scope = sourceScope(this.config);
-        if (input.source_scope !== scope) throw new ScreeningConflictError('Worklist source changed. Refresh before submitting.');
+        if (input.source_scope !== scope)
+            throw new ScreeningConflictError('Worklist source changed. Refresh before submitting.');
         const key = orderKey(scope, input.order);
         const now = new Date().toISOString();
         const row = Object.assign(new ScreeningEntity(), {
-            id: input.id, source_scope: scope, order_key: key,
-            accession_number: input.order.accession_number, study_instance_uid: input.order.study_instance_uid,
-            step_id: input.order.step_id ?? null, capture_ids: ids, created_at: now, completed_at: null,
-            last_activity_at: now, released_at: null, released_by: null, release_reason: null,
+            id: input.id,
+            source_scope: scope,
+            order_key: key,
+            accession_number: input.order.accession_number,
+            study_instance_uid: input.order.study_instance_uid,
+            step_id: input.order.step_id ?? null,
+            capture_ids: ids,
+            created_at: now,
+            completed_at: null,
+            last_activity_at: now,
+            released_at: null,
+            released_by: null,
+            release_reason: null,
         });
-        if (!await this.repository.insertIfMembersUnclaimed(row)) {
+        if (!(await this.repository.insertIfMembersUnclaimed(row))) {
             const retry = await this.repository.find(input.id);
             if (retry && sameManifest(retry, scope, key, ids)) return this.status(input.id);
             const conflict = await this.repository.findOrder(key);
-            throw new ScreeningConflictError(conflict ? `Order already submitted. Inspect screening ${conflict.id}.` : 'Capture identity is already in use.');
+            throw new ScreeningConflictError(
+                conflict
+                    ? `Order already submitted. Inspect screening ${conflict.id}.`
+                    : 'Capture identity is already in use.',
+            );
         }
         return this.status(input.id);
     }
 
     // Runs only for a capture the gateway has not accepted before; an idempotent replay is
     // answered by CaptureService before this is called.
-    async validateCapture(screeningId: string | undefined, clientId: string | null, entry: WorklistEntryDto): Promise<void> {
+    async validateCapture(
+        screeningId: string | undefined,
+        clientId: string | null,
+        entry: WorklistEntryDto,
+    ): Promise<void> {
         const declaredBy = clientId ? await this.repository.declaringScreening(clientId) : null;
         if (!screeningId) {
-            if (declaredBy) throw new CaptureScreeningMismatchError('Capture requires its screening manifest.');
+            if (declaredBy)
+                throw new CaptureScreeningMismatchError('Capture requires its screening manifest.');
             return; // Legacy captures are accepted but can never complete an order.
         }
         const manifest = await this.repository.find(screeningId);
@@ -119,14 +163,22 @@ export class ScreeningService {
     }
 
     private async statusOf(manifest: ScreeningEntity): Promise<ScreeningStatus> {
-        return toStatus(manifest, groupByScreening(await this.repository.capturesOf([manifest.id])));
+        return toStatus(
+            manifest,
+            groupByScreening(await this.repository.capturesOf([manifest.id])),
+        );
     }
 
     // For phones. Released screenings are left out unless asked for: phones built before
     // release existed reject a state they do not know.
     async list(includeReleased = false): Promise<ScreeningStatus[]> {
         await this.reconcile();
-        return this.statuses(await this.repository.listByScope(sourceScope(this.config), includeReleased ? releasedCutoff() : undefined));
+        return this.statuses(
+            await this.repository.listByScope(
+                sourceScope(this.config),
+                includeReleased ? releasedCutoff() : undefined,
+            ),
+        );
     }
 
     // For the operator page: everything not delivered, across every scope, so a screening
@@ -149,7 +201,9 @@ export class ScreeningService {
         if (reconcile) await this.reconcile();
         const scope = sourceScope(this.config);
         const keys = entries.map(entry => orderKey(scope, entryOrder(entry)));
-        const records = new Map((await this.repository.findByOrderKeys([...new Set(keys)])).map(r => [r.order_key, r]));
+        const records = new Map(
+            (await this.repository.findByOrderKeys([...new Set(keys)])).map(r => [r.order_key, r]),
+        );
         const open = [...records.values()].filter(r => !r.completed_at);
         const captures = groupByScreening(await this.repository.capturesOf(open.map(r => r.id)));
 
@@ -168,7 +222,8 @@ export class ScreeningService {
     // Never completes anything: a delivered screening cannot be released.
     async release(id: string, by: string, reason: ReleaseReason): Promise<ScreeningStatus> {
         await this.reconcile(); // a screening whose last image just landed is completed, not released
-        if (!await this.repository.find(id)) throw new ScreeningNotFoundError('Screening not found.');
+        if (!(await this.repository.find(id)))
+            throw new ScreeningNotFoundError('Screening not found.');
         if (await this.repository.markReleased(id, new Date().toISOString(), by, reason)) {
             this.logger.info(`screening ${id} released by ${by} (${reason})`);
         }
@@ -199,9 +254,20 @@ export class ScreeningService {
         for (const manifest of idle) {
             if (!EXPIRABLE.includes(toStatus(manifest, captures).state)) continue;
             // The write re-checks idleness and that nothing is queued or sending.
-            if (await this.repository.markExpiredIfIdle(manifest.id, now.toISOString(), EXPIRY_ACTOR, cutoff)) expired.push(manifest.id);
+            if (
+                await this.repository.markExpiredIfIdle(
+                    manifest.id,
+                    now.toISOString(),
+                    EXPIRY_ACTOR,
+                    cutoff,
+                )
+            )
+                expired.push(manifest.id);
         }
-        if (expired.length) this.logger.warn(`released ${expired.length} screening(s) idle for ${days} day(s): ${expired.join(', ')}`);
+        if (expired.length)
+            this.logger.warn(
+                `released ${expired.length} screening(s) idle for ${days} day(s): ${expired.join(', ')}`,
+            );
         return expired;
     }
 
@@ -222,18 +288,28 @@ export class ScreeningService {
                 return capture?.status === CaptureStatus.SENT && capture.sent_at !== null;
             });
         });
-        if (done.length) await this.repository.markCompleted(done.map(r => r.id), new Date().toISOString());
+        if (done.length)
+            await this.repository.markCompleted(
+                done.map(r => r.id),
+                new Date().toISOString(),
+            );
     }
 }
 
-function releasedCutoff(): string { return new Date(Date.now() - RELEASED_LISTED_DAYS * DAY_MS).toISOString(); }
+function releasedCutoff(): string {
+    return new Date(Date.now() - RELEASED_LISTED_DAYS * DAY_MS).toISOString();
+}
 
 function sameManifest(row: ScreeningEntity, scope: string, key: string, ids: string): boolean {
     return row.source_scope === scope && row.order_key === key && row.capture_ids === ids;
 }
 
 function entryOrder(entry: WorklistEntryDto) {
-    return { accession_number: entry.accession_number, study_instance_uid: entry.study_instance_uid, step_id: entry.scheduled?.step_id };
+    return {
+        accession_number: entry.accession_number,
+        study_instance_uid: entry.study_instance_uid,
+        step_id: entry.scheduled?.step_id,
+    };
 }
 
 type CapturesByScreening = Map<string, Map<string, ScreeningCaptureRow>>;
@@ -242,7 +318,7 @@ function groupByScreening(captures: ScreeningCaptureRow[]): CapturesByScreening 
     const groups: CapturesByScreening = new Map();
     for (const capture of captures) {
         let group = groups.get(capture.screening_id);
-        if (!group) groups.set(capture.screening_id, group = new Map());
+        if (!group) groups.set(capture.screening_id, (group = new Map()));
         group.set(capture.client_capture_id, capture);
     }
     return groups;
@@ -252,17 +328,36 @@ function toStatus(manifest: ScreeningEntity, captures: CapturesByScreening): Scr
     const byClient = captures.get(manifest.id);
     const members = (JSON.parse(manifest.capture_ids) as string[]).map(clientId => {
         const capture = byClient?.get(clientId);
-        return { capture_id: clientId, gateway_capture_id: capture?.id ?? null, status: capture?.status ?? 'MISSING' };
+        return {
+            capture_id: clientId,
+            gateway_capture_id: capture?.id ?? null,
+            status: capture?.status ?? 'MISSING',
+        };
     });
-    const state: ScreeningState = manifest.completed_at ? 'COMPLETED'
-        : manifest.released_at ? 'RELEASED'
-        : members.some(c => c.status === CaptureStatus.FAILED) ? 'NEEDS_ATTENTION'
-        : members.some(c => c.status === 'MISSING') ? 'UPLOAD_PENDING'
-        : 'AWAITING_PACS';
+    const state: ScreeningState = manifest.completed_at
+        ? 'COMPLETED'
+        : manifest.released_at
+          ? 'RELEASED'
+          : members.some(c => c.status === CaptureStatus.FAILED)
+            ? 'NEEDS_ATTENTION'
+            : members.some(c => c.status === 'MISSING')
+              ? 'UPLOAD_PENDING'
+              : 'AWAITING_PACS';
     return {
-        id: manifest.id, source_scope: manifest.source_scope,
-        order: { accession_number: manifest.accession_number, study_instance_uid: manifest.study_instance_uid, step_id: manifest.step_id },
-        state, created_at: manifest.created_at, last_activity_at: manifest.last_activity_at, completed_at: manifest.completed_at,
-        released_at: manifest.released_at, released_by: manifest.released_by, release_reason: manifest.release_reason, captures: members,
+        id: manifest.id,
+        source_scope: manifest.source_scope,
+        order: {
+            accession_number: manifest.accession_number,
+            study_instance_uid: manifest.study_instance_uid,
+            step_id: manifest.step_id,
+        },
+        state,
+        created_at: manifest.created_at,
+        last_activity_at: manifest.last_activity_at,
+        completed_at: manifest.completed_at,
+        released_at: manifest.released_at,
+        released_by: manifest.released_by,
+        release_reason: manifest.release_reason,
+        captures: members,
     };
 }

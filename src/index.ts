@@ -1,3 +1,6 @@
+// Gateway entry point. Loads config, opens the database, recovers interrupted sends, then
+// starts the HTTP server and the background loops (sync worker, system sampler, screening expiry).
+// Order matters: the tokens in src/tokens.ts must be set before any service resolves them.
 import { diagnostics } from './infrastructure/diagnostics';
 import { storageSample } from './infrastructure/diagnostics/sampler';
 import 'reflect-metadata';
@@ -8,7 +11,16 @@ import { loadConfig } from './config';
 import { createLogger } from './infrastructure/logger';
 import { createDatabase } from './infrastructure/database';
 import { CaptureRepository } from './infrastructure/database/repositories';
-import { DiagnosticsService, RetentionService, ScreeningExpiry, SyncWorker, SystemService, TelemetryLifecycle, TelemetryOutbox, TelemetryPushWorker } from './application/services';
+import {
+    DiagnosticsService,
+    RetentionService,
+    ScreeningExpiry,
+    SyncWorker,
+    SystemService,
+    TelemetryLifecycle,
+    TelemetryOutbox,
+    TelemetryPushWorker,
+} from './application/services';
 import { GatewayServer } from './presentation/server';
 import { CONFIG, DATABASE, LOGGER, RECORDER } from './tokens';
 import { WorklistSettingsService } from './application/services/WorklistSettingsService';
@@ -21,24 +33,33 @@ const exitIfOrphaned = () => process.exit(1);
 if (process.send && process.env.GATEWAY_SETUP_TOKEN) process.once('disconnect', exitIfOrphaned);
 
 async function bootstrap(): Promise<void> {
-    if (process.env.GATEWAY_DIAGNOSTICS_DIR) await diagnostics.start(path.resolve(process.env.GATEWAY_DIAGNOSTICS_DIR));
+    if (process.env.GATEWAY_DIAGNOSTICS_DIR)
+        await diagnostics.start(path.resolve(process.env.GATEWAY_DIAGNOSTICS_DIR));
     const logger = createLogger();
     Container.set(LOGGER, logger);
     Container.set(RECORDER, diagnostics);
 
     const config = loadConfig();
     Container.set(CONFIG, config);
-    diagnostics.setResourceProbe(() => storageSample(path.resolve(config.storage_root), path.resolve(config.database_path)));
+    diagnostics.setResourceProbe(() =>
+        storageSample(path.resolve(config.storage_root), path.resolve(config.database_path)),
+    );
     mkdirSync(path.resolve(config.storage_root), { recursive: true });
 
     // Opens the database and runs any pending migrations.
     const database = await createDatabase(config, logger);
     Container.set(DATABASE, database);
     await Container.get(WorklistSettingsService).restoreAtBoot();
-    if (!config.mwl.requested_procedure_id && !config.mwl.modality && !config.mwl.scheduled_station_ae) {
+    if (
+        !config.mwl.requested_procedure_id &&
+        !config.mwl.modality &&
+        !config.mwl.scheduled_station_ae
+    ) {
         // Valid, but almost certainly a commissioning mistake: the worklist will list every
         // open order at the centre, and an operator can capture against the wrong one.
-        logger.warn('No worklist filter is set (mwl.requested_procedure_id, mwl.modality or mwl.scheduled_station_ae). The worklist is unfiltered.');
+        logger.warn(
+            'No worklist filter is set (mwl.requested_procedure_id, mwl.modality or mwl.scheduled_station_ae). The worklist is unfiltered.',
+        );
     }
 
     // Boot recovery. This box loses power mid-send as a matter of routine, and a row
@@ -50,18 +71,25 @@ async function bootstrap(): Promise<void> {
     }
 
     // Under KEEP, bring a box that ran unbounded before this release down to the window.
-    await Container.get(RetentionService).prune('full').catch(() => {
-        logger.error('retention: boot prune failed; sent files will be retried after the next delivery');
-    });
+    await Container.get(RetentionService)
+        .prune('full')
+        .catch(() => {
+            logger.error(
+                'retention: boot prune failed; sent files will be retried after the next delivery',
+            );
+        });
     await Container.get(DiagnosticsService).restoreAtBoot();
 
     // Before the server: an unclean-shutdown row must be written before anything new.
     const lifecycle = Container.get(TelemetryLifecycle);
     await lifecycle.start().catch((err: unknown) => {
-        logger.error(`telemetry: start-up events could not be written; the gateway runs without them: ${err instanceof Error ? err.message : String(err)}`);
+        logger.error(
+            `telemetry: start-up events could not be written; the gateway runs without them: ${err instanceof Error ? err.message : String(err)}`,
+        );
     });
 
-    const server = await Container.get(GatewayServer).start();
+    const server = Container.get(GatewayServer);
+    await server.start();
 
     const worker = Container.get(SyncWorker);
     worker.start();
@@ -84,10 +112,16 @@ async function bootstrap(): Promise<void> {
         telemetryOutbox.stop();
         // gateway.stopped first: server.close can wait on idle phone connections until
         // the forced exit below, and without the row the next start reports a crash.
+        // server.close closes HTTPS too, when it is on.
         const code = reason === 'launcher_gone' ? 1 : 0;
-        void lifecycle.stop(reason).finally(() => server.close(() => {
-            void diagnostics.stop().then(() => database.destroy()).finally(() => process.exit(code));
-        }));
+        void lifecycle.stop(reason).finally(() =>
+            server.close(() => {
+                void diagnostics
+                    .stop()
+                    .then(() => database.destroy())
+                    .finally(() => process.exit(code));
+            }),
+        );
         setTimeout(() => process.exit(code), 5000).unref();
     };
     process.removeListener('disconnect', exitIfOrphaned);

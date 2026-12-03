@@ -24,7 +24,11 @@ export function createResourceSampler(): { sample(): ProcessSample; dispose(): v
             const memory = process.memoryUsage();
             const elapsedMs = Math.max(now - previousTime, 1);
             const sample = {
-                cpu_percent: ((cpu.user - previousCpu.user + cpu.system - previousCpu.system) / 1000) / elapsedMs * 100,
+                cpu_percent:
+                    ((cpu.user - previousCpu.user + cpu.system - previousCpu.system) /
+                        1000 /
+                        elapsedMs) *
+                    100,
                 rss_bytes: memory.rss,
                 heap_used_bytes: memory.heapUsed,
                 heap_total_bytes: memory.heapTotal,
@@ -44,10 +48,19 @@ export function createResourceSampler(): { sample(): ProcessSample; dispose(): v
 
 // Free space under the storage root and the size of the database file. Null when a
 // path cannot be read; the gauge shows a dash rather than the page failing.
-export async function storageSample(storageRoot: string, databasePath: string): Promise<{ free_bytes: number | null; database_bytes: number | null }> {
-    const [storage, databaseFile] = await Promise.allSettled([fs.statfs(storageRoot), fs.stat(databasePath)]);
+export async function storageSample(
+    storageRoot: string,
+    databasePath: string,
+): Promise<{ free_bytes: number | null; database_bytes: number | null }> {
+    const [storage, databaseFile] = await Promise.allSettled([
+        fs.statfs(storageRoot),
+        fs.stat(databasePath),
+    ]);
     return {
-        free_bytes: storage.status === 'fulfilled' ? Number(storage.value.bavail) * Number(storage.value.bsize) : null,
+        free_bytes:
+            storage.status === 'fulfilled'
+                ? Number(storage.value.bavail) * Number(storage.value.bsize)
+                : null,
         database_bytes: databaseFile.status === 'fulfilled' ? databaseFile.value.size : null,
     };
 }

@@ -1,7 +1,12 @@
+// Helpers that build the scope and key identifying one hospital order. Used by ScreeningService.
 import { createHash } from 'crypto';
 import type { GatewayConfig } from '../../config';
 
-interface OrderIdentity { accession_number: string; study_instance_uid: string; step_id?: string | null }
+interface OrderIdentity {
+    accession_number: string;
+    study_instance_uid: string;
+    step_id?: string | null;
+}
 
 // Names the hospital order namespace this gateway completes orders in.
 //
@@ -21,4 +26,6 @@ export function orderKey(scope: string, order: OrderIdentity): string {
     return hash([scope, order.accession_number, order.study_instance_uid, order.step_id ?? null]);
 }
 
-function hash(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex'); }
+function hash(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}

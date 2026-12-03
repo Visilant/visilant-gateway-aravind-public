@@ -1,3 +1,4 @@
+// Shape and validation rules of config.json. Unknown keys are rejected (see validateConfig in ./index.ts).
 import { Type } from 'class-transformer';
 import {
     IsBoolean,
@@ -6,11 +7,13 @@ import {
     IsOptional,
     IsInt,
     IsNotEmpty,
+    IsObject,
     IsPositive,
     IsNumber,
     IsString,
     IsUrl,
     Matches,
+    Max,
     MaxLength,
     Min,
     Validate,
@@ -79,7 +82,9 @@ class AtLeastOutboxCap implements ValidatorConstraintInterface {
     validate(value: unknown, args: ValidationArguments): boolean {
         return typeof value === 'number' && value >= (args.object as TelemetryConfig).max_outbox_mb;
     }
-    defaultMessage(): string { return 'max_unsent_mb must be at least max_outbox_mb'; }
+    defaultMessage(): string {
+        return 'max_unsent_mb must be at least max_outbox_mb';
+    }
 }
 
 // Telemetry from phones and from the gateway itself, kept in a SQLite outbox and pushed
@@ -94,17 +99,26 @@ export class TelemetryConfig {
     // gateway with telemetry on and no site_id refuses to start.
     @ValidateIf((o: TelemetryConfig) => o.enabled || o.site_id !== undefined)
     @IsString()
-    @Matches(/^[A-Za-z0-9_-]{1,64}$/, { message: 'site_id must be 1 to 64 letters, digits, _ or -' })
+    @Matches(/^[A-Za-z0-9_-]{1,64}$/, {
+        message: 'site_id must be 1 to 64 letters, digits, _ or -',
+    })
     site_id?: string;
 
     // The central receiver, without the /v1/telemetry/batch path. Without central_url and
     // central_token rows stay in the outbox and can still be exported.
-    @ValidateIf((o: TelemetryConfig) => o.central_url !== undefined || o.central_token !== undefined)
-    @IsUrl({ protocols: ['http', 'https'], require_protocol: true, require_tld: false }, { message: 'central_url must be an http or https URL' })
+    @ValidateIf(
+        (o: TelemetryConfig) => o.central_url !== undefined || o.central_token !== undefined,
+    )
+    @IsUrl(
+        { protocols: ['http', 'https'], require_protocol: true, require_tld: false },
+        { message: 'central_url must be an http or https URL' },
+    )
     central_url?: string;
 
     // Per-gateway bearer token for central. Never returned by GET /system/config.
-    @ValidateIf((o: TelemetryConfig) => o.central_url !== undefined || o.central_token !== undefined)
+    @ValidateIf(
+        (o: TelemetryConfig) => o.central_url !== undefined || o.central_token !== undefined,
+    )
     @IsString()
     @IsNotEmpty()
     central_token?: string;
@@ -131,6 +145,23 @@ export class TelemetryConfig {
     @IsInt()
     @IsPositive()
     retention_days: number = 90;
+}
+
+// HTTPS for the phones. The certificate is signed by the Visilant root and named
+// gateway.visilant; the app trusts nothing else. Plain HTTP keeps running on listen_port.
+export class HttpsConfig {
+    @IsInt()
+    @IsPositive()
+    @Max(65535)
+    port: number = 8443;
+
+    @IsString()
+    @IsNotEmpty()
+    cert_path!: string;
+
+    @IsString()
+    @IsNotEmpty()
+    key_path!: string;
 }
 
 export class GatewayConfig {
@@ -194,6 +225,14 @@ export class GatewayConfig {
     @IsInt()
     @Min(0)
     screening_expiry_days: number = 7;
+
+    // Omit to serve plain HTTP only. When present, the certificate must load or the
+    // gateway refuses to start.
+    @IsOptional()
+    @IsObject()
+    @ValidateNested()
+    @Type(() => HttpsConfig)
+    https?: HttpsConfig;
 
     // @ValidateNested is silent on an absent property, so @IsDefined does the presence
     // check. Without it a config missing an entire node validates here and fails later

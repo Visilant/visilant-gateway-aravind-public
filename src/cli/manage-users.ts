@@ -42,10 +42,13 @@ async function main(): Promise<void> {
         switch (command) {
             case 'add': {
                 const [email, username] = args;
-                if (!email || !username) throw new Error('usage: add <email> <username> [--admin] [--password <pw>]');
+                if (!email || !username)
+                    throw new Error('usage: add <email> <username> [--admin] [--password <pw>]');
 
-                if (await users.findByEmail(email)) throw new Error(`a user with email ${email} already exists`);
-                if (await users.findByUsername(username)) throw new Error(`username ${username} is taken`);
+                if (await users.findByEmail(email))
+                    throw new Error(`a user with email ${email} already exists`);
+                if (await users.findByUsername(username))
+                    throw new Error(`username ${username} is taken`);
 
                 const password = flag(args, 'password') ?? randomBytes(9).toString('base64url');
                 await users.create({

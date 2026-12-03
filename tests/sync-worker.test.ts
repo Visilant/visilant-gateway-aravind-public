@@ -21,21 +21,23 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
 }
 
 async function queue(id: string, attempts = 0, nextAttemptAt: string | null = null) {
-    return database.getRepository(CaptureEntity).save(Object.assign(new CaptureEntity(), {
-        id,
-        dicom_path: `ACC1/${id}.dcm`,
-        status: CaptureStatus.PENDING,
-        study_instance_uid: '1.2.3',
-        series_instance_uid: '1.2.3.1',
-        sop_instance_uid: `1.2.3.1.${id}`,
-        accession_number: 'ACC1',
-        attempts,
-        next_attempt_at: nextAttemptAt,
-        last_error: null,
-        created_by: null,
-        created_at: new Date().toISOString(),
-        sent_at: null,
-    }));
+    return database.getRepository(CaptureEntity).save(
+        Object.assign(new CaptureEntity(), {
+            id,
+            dicom_path: `ACC1/${id}.dcm`,
+            status: CaptureStatus.PENDING,
+            study_instance_uid: '1.2.3',
+            series_instance_uid: '1.2.3.1',
+            sop_instance_uid: `1.2.3.1.${id}`,
+            accession_number: 'ACC1',
+            attempts,
+            next_attempt_at: nextAttemptAt,
+            last_error: null,
+            created_by: null,
+            created_at: new Date().toISOString(),
+            sent_at: null,
+        }),
+    );
 }
 
 function worker(opts: {
@@ -52,7 +54,12 @@ function worker(opts: {
     };
     const retention = { prune: jest.fn().mockResolvedValue({ removed: 0 }) };
     const sync = new SyncWorker(
-        opts.config ?? config(), logger as never, repository, storeClient as never, storage as never, retention as never
+        opts.config ?? config(),
+        logger as never,
+        repository,
+        storeClient as never,
+        storage as never,
+        retention as never,
     );
     return { sync, storeClient, storage, retention };
 }
@@ -64,7 +71,9 @@ beforeEach(async () => {
     repository = new CaptureRepository(database);
 });
 
-afterEach(async () => { await database.destroy(); });
+afterEach(async () => {
+    await database.destroy();
+});
 
 describe('successful send', () => {
     it('marks the capture SENT and stamps sent_at', async () => {
@@ -83,8 +92,12 @@ describe('successful send', () => {
         await queue('a');
         const remove = jest.fn().mockResolvedValue(undefined);
         const order: string[] = [];
-        const store = jest.fn().mockImplementation(async () => { order.push('store'); });
-        remove.mockImplementation(async () => { order.push('remove'); });
+        const store = jest.fn().mockImplementation(async () => {
+            order.push('store');
+        });
+        remove.mockImplementation(async () => {
+            order.push('remove');
+        });
 
         const { sync } = worker({ store, remove });
         await sync.tick();
@@ -116,7 +129,9 @@ describe('successful send', () => {
 describe('failed send', () => {
     it('returns the capture to PENDING with a backoff and the real error', async () => {
         await queue('a');
-        const store = jest.fn().mockRejectedValue(new Error('DICOM C-STORE failed: Connection refused'));
+        const store = jest
+            .fn()
+            .mockRejectedValue(new Error('DICOM C-STORE failed: Connection refused'));
         const { sync } = worker({ store });
 
         expect(await sync.tick()).toEqual({ sent: 0, failed: 1 });
@@ -151,8 +166,9 @@ describe('failed send', () => {
         await sync.tick();
         const later = await repository.findById('a');
 
-        expect(new Date(later!.next_attempt_at!).getTime())
-            .toBeGreaterThan(new Date(first!.next_attempt_at!).getTime());
+        expect(new Date(later!.next_attempt_at!).getTime()).toBeGreaterThan(
+            new Date(first!.next_attempt_at!).getTime(),
+        );
     });
 
     it('parks the capture as FAILED once attempts are exhausted', async () => {
@@ -209,16 +225,21 @@ describe('claiming', () => {
         await queue('a');
         let release: () => void = () => undefined;
         let inFlight: () => void = () => undefined;
-        const storeCalled = new Promise<void>((resolve) => { inFlight = resolve; });
-        const store = jest.fn().mockImplementation(() => new Promise<void>((r) => {
-            release = r;
-            inFlight();
-        }));
+        const storeCalled = new Promise<void>(resolve => {
+            inFlight = resolve;
+        });
+        const store = jest.fn().mockImplementation(
+            () =>
+                new Promise<void>(r => {
+                    release = r;
+                    inFlight();
+                }),
+        );
         const { sync } = worker({ store });
 
         const first = sync.tick();
-        await storeCalled;                  // the first tick is now mid-send
-        const second = await sync.tick();   // fires while the first is still in flight
+        await storeCalled; // the first tick is now mid-send
+        const second = await sync.tick(); // fires while the first is still in flight
         release();
         await first;
 
@@ -231,8 +252,14 @@ describe('retention KEEP', () => {
     it('prunes incrementally after a successful send, not after a failure, and never removes the file itself', async () => {
         await queue('a');
         await queue('b');
-        const store = jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('DICOM C-STORE failed: refused'));
-        const { sync, storage, retention } = worker({ store, config: config({ retention: 'KEEP', retention_keep_count: 10 }) });
+        const store = jest
+            .fn()
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error('DICOM C-STORE failed: refused'));
+        const { sync, storage, retention } = worker({
+            store,
+            config: config({ retention: 'KEEP', retention_keep_count: 10 }),
+        });
         await sync.tick();
         expect(retention.prune).toHaveBeenCalledTimes(1);
         expect(retention.prune).toHaveBeenCalledWith('incremental');

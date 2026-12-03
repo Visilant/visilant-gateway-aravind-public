@@ -49,7 +49,9 @@ describe('schema', () => {
         await database.undoLastMigration();
         await database.undoLastMigration();
         const columns = await database.query('PRAGMA table_info(capture)');
-        expect(columns.some((column: { name: string }) => column.name === 'client_capture_id')).toBe(false);
+        expect(
+            columns.some((column: { name: string }) => column.name === 'client_capture_id'),
+        ).toBe(false);
         await database.runMigrations();
         expect((await repository.findById('legacy'))?.client_capture_id).toBeNull();
         expect((await repository.findById('legacy'))?.status).toBe(CaptureStatus.SENT);
@@ -61,7 +63,9 @@ describe('schema', () => {
 
         const orphan = capture('a', CaptureStatus.PENDING);
         orphan.created_by = 'no-such-user';
-        await expect(database.getRepository(CaptureEntity).save(orphan)).rejects.toThrow(/FOREIGN KEY/i);
+        await expect(database.getRepository(CaptureEntity).save(orphan)).rejects.toThrow(
+            /FOREIGN KEY/i,
+        );
     });
 
     it('rejects a duplicate SOP Instance UID', async () => {
@@ -87,10 +91,18 @@ describe('schema', () => {
     });
 
     it('keeps a capture when its creator is deleted', async () => {
-        const user = await database.getRepository(UserEntity).save(Object.assign(new UserEntity(), {
-            id: 'u1', username: 'op', email: null, password: 'x',
-            display_name: null, role: 'OPERATOR', active: true, created_at: new Date().toISOString(),
-        }));
+        const user = await database.getRepository(UserEntity).save(
+            Object.assign(new UserEntity(), {
+                id: 'u1',
+                username: 'op',
+                email: null,
+                password: 'x',
+                display_name: null,
+                role: 'OPERATOR',
+                active: true,
+                created_at: new Date().toISOString(),
+            }),
+        );
 
         const row = capture('a', CaptureStatus.PENDING);
         row.created_by = user.id;
@@ -115,7 +127,10 @@ describe('countByStatus', () => {
         ]);
 
         expect(await repository.countByStatus()).toEqual({
-            PENDING: 2, SENDING: 0, SENT: 1, FAILED: 0,
+            PENDING: 2,
+            SENDING: 0,
+            SENT: 1,
+            FAILED: 0,
         });
     });
 });
@@ -135,7 +150,10 @@ describe('resetOrphanedSending', () => {
 
         expect(await repository.resetOrphanedSending()).toBe(2);
         expect(await repository.countByStatus()).toEqual({
-            PENDING: 3, SENDING: 0, SENT: 1, FAILED: 1,
+            PENDING: 3,
+            SENDING: 0,
+            SENT: 1,
+            FAILED: 1,
         });
     });
 
@@ -160,19 +178,46 @@ describe('lookups added for the operator page', () => {
     const at = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, '0')}:00.000Z`;
 
     it('findByStudy returns only that study, newest first', async () => {
-        await repository.create({ ...capture('a', CaptureStatus.SENT), study_instance_uid: '1.2.3.s', created_at: at(1) });
-        await repository.create({ ...capture('b', CaptureStatus.SENT), study_instance_uid: '1.2.3.s', created_at: at(2) });
-        await repository.create({ ...capture('c', CaptureStatus.PENDING), study_instance_uid: '1.2.3.t', created_at: at(3) });
-        expect((await repository.findByStudy('1.2.3.s')).map((row) => row.id)).toEqual(['b', 'a']);
+        await repository.create({
+            ...capture('a', CaptureStatus.SENT),
+            study_instance_uid: '1.2.3.s',
+            created_at: at(1),
+        });
+        await repository.create({
+            ...capture('b', CaptureStatus.SENT),
+            study_instance_uid: '1.2.3.s',
+            created_at: at(2),
+        });
+        await repository.create({
+            ...capture('c', CaptureStatus.PENDING),
+            study_instance_uid: '1.2.3.t',
+            created_at: at(3),
+        });
+        expect((await repository.findByStudy('1.2.3.s')).map(row => row.id)).toEqual(['b', 'a']);
         expect(await repository.findByStudy('1.2.3.none')).toEqual([]);
     });
 
     it('findByDiagnosticRunId returns the run’s captures oldest first and nothing else', async () => {
-        await repository.create({ ...capture('a', CaptureStatus.SENT), diagnostic_run_id: 'run-1', created_at: at(2) });
-        await repository.create({ ...capture('b', CaptureStatus.PENDING), diagnostic_run_id: 'run-1', created_at: at(1) });
-        await repository.create({ ...capture('c', CaptureStatus.SENT), diagnostic_run_id: 'run-2', created_at: at(3) });
+        await repository.create({
+            ...capture('a', CaptureStatus.SENT),
+            diagnostic_run_id: 'run-1',
+            created_at: at(2),
+        });
+        await repository.create({
+            ...capture('b', CaptureStatus.PENDING),
+            diagnostic_run_id: 'run-1',
+            created_at: at(1),
+        });
+        await repository.create({
+            ...capture('c', CaptureStatus.SENT),
+            diagnostic_run_id: 'run-2',
+            created_at: at(3),
+        });
         await repository.create({ ...capture('d', CaptureStatus.SENT), created_at: at(4) });
-        expect((await repository.findByDiagnosticRunId('run-1')).map((row) => row.id)).toEqual(['b', 'a']);
+        expect((await repository.findByDiagnosticRunId('run-1')).map(row => row.id)).toEqual([
+            'b',
+            'a',
+        ]);
     });
 
     it('findSentBeyond pages SENT rows newest first, skipping the window', async () => {
@@ -181,18 +226,41 @@ describe('lookups added for the operator page', () => {
         }
         await repository.create({ ...capture('p', CaptureStatus.PENDING), sent_at: null });
         await repository.create({ ...capture('f', CaptureStatus.FAILED), sent_at: at(9) });
-        expect((await repository.findSentBeyond(2, 10)).map((row) => row.id)).toEqual(['s3', 's2', 's1']);
-        expect((await repository.findSentBeyond(2, 2)).map((row) => row.id)).toEqual(['s3', 's2']);
+        expect((await repository.findSentBeyond(2, 10)).map(row => row.id)).toEqual([
+            's3',
+            's2',
+            's1',
+        ]);
+        expect((await repository.findSentBeyond(2, 2)).map(row => row.id)).toEqual(['s3', 's2']);
         expect(await repository.findSentBeyond(10, 10)).toEqual([]);
     });
 });
 
 test('capture lookups break timestamp ties deterministically and status lists are newest first', async () => {
-    const shared = { study_instance_uid: '1.2.3', diagnostic_run_id: 'run', created_at: '2026-01-01T00:00:00.000Z', sent_at: '2026-01-01T00:01:00.000Z' };
-    for (const id of ['a', 'c', 'b']) await repository.create({ ...capture(id, CaptureStatus.SENT), ...shared });
+    const shared = {
+        study_instance_uid: '1.2.3',
+        diagnostic_run_id: 'run',
+        created_at: '2026-01-01T00:00:00.000Z',
+        sent_at: '2026-01-01T00:01:00.000Z',
+    };
+    for (const id of ['a', 'c', 'b'])
+        await repository.create({ ...capture(id, CaptureStatus.SENT), ...shared });
     expect((await repository.findSentBeyond(1, 10)).map(row => row.id)).toEqual(['b', 'a']);
     expect((await repository.findByStudy('1.2.3')).map(row => row.id)).toEqual(['c', 'b', 'a']);
-    expect((await repository.findByDiagnosticRunId('run')).map(row => row.id)).toEqual(['a', 'b', 'c']);
-    await repository.create({ ...capture('new', CaptureStatus.SENT), ...shared, created_at: '2026-01-02T00:00:00.000Z' });
-    expect((await repository.findByStatus(CaptureStatus.SENT)).map(row => row.id)).toEqual(['new', 'c', 'b', 'a']);
+    expect((await repository.findByDiagnosticRunId('run')).map(row => row.id)).toEqual([
+        'a',
+        'b',
+        'c',
+    ]);
+    await repository.create({
+        ...capture('new', CaptureStatus.SENT),
+        ...shared,
+        created_at: '2026-01-02T00:00:00.000Z',
+    });
+    expect((await repository.findByStatus(CaptureStatus.SENT)).map(row => row.id)).toEqual([
+        'new',
+        'c',
+        'b',
+        'a',
+    ]);
 });

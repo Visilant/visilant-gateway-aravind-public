@@ -28,8 +28,10 @@ export class ErrorHandlerMiddleware implements ExpressErrorMiddlewareInterface {
 
     error(error: unknown, request: Request, response: Response, _next: NextFunction): void {
         const parser = bodyParserError(error);
-        const status = error instanceof HttpError ? error.httpCode : parser?.status ?? multerStatus(error);
-        const message = parser?.message ?? (error instanceof Error ? error.message : 'unexpected error');
+        const status =
+            error instanceof HttpError ? error.httpCode : (parser?.status ?? multerStatus(error));
+        const message =
+            parser?.message ?? (error instanceof Error ? error.message : 'unexpected error');
 
         if (status >= 500) {
             this.logger.error(`${request.method} ${request.path} failed: ${message}`);
@@ -71,6 +73,7 @@ function multerStatus(error: unknown): number {
 function bodyParserError(error: unknown): { status: number; message: string } | null {
     const type = (error as { type?: unknown } | null)?.type;
     if (type === 'entity.too.large') return { status: 413, message: 'request body is too large' };
-    if (type === 'entity.parse.failed') return { status: 400, message: 'request body is not valid JSON' };
+    if (type === 'entity.parse.failed')
+        return { status: 400, message: 'request body is not valid JSON' };
     return null;
 }

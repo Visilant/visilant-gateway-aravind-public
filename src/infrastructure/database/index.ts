@@ -26,7 +26,9 @@ export async function createDatabase(config: GatewayConfig, logger: Logger): Pro
 
     const applied = await dataSource.runMigrations();
     if (applied.length > 0) {
-        logger.info(`applied ${applied.length} migration(s): ${applied.map((m) => m.name).join(', ')}`);
+        logger.info(
+            `applied ${applied.length} migration(s): ${applied.map(m => m.name).join(', ')}`,
+        );
     }
 
     await ensureIncrementalVacuum(dataSource, config.database_path, logger);
@@ -39,17 +41,25 @@ const INCREMENTAL = 2;
 // file, so it needs about the file's size free again, and is skipped (and retried at
 // the next start) when that is not there. Deleting rows still frees pages for reuse
 // without it; only the file does not shrink.
-async function ensureIncrementalVacuum(dataSource: DataSource, databasePath: string, logger: Logger): Promise<void> {
-    const [mode] = await dataSource.query('PRAGMA auto_vacuum') as Array<{ auto_vacuum: number }>;
+async function ensureIncrementalVacuum(
+    dataSource: DataSource,
+    databasePath: string,
+    logger: Logger,
+): Promise<void> {
+    const [mode] = (await dataSource.query('PRAGMA auto_vacuum')) as Array<{ auto_vacuum: number }>;
     if (Number(mode.auto_vacuum) === INCREMENTAL) return;
     const file = path.resolve(databasePath);
     const size = statSync(file).size;
     const free = await new DiskSpace().freeBytes([path.dirname(file)]);
     if (free !== null && free < size * 2 + 1024 * 1024 * 1024) {
-        logger.warn('database: not enough free disk to switch to incremental vacuum now; it is tried again at the next start. Free some disk space.');
+        logger.warn(
+            'database: not enough free disk to switch to incremental vacuum now; it is tried again at the next start. Free some disk space.',
+        );
         return;
     }
     await dataSource.query('PRAGMA auto_vacuum = INCREMENTAL');
     await dataSource.query('VACUUM');
-    logger.info('database: switched to incremental vacuum, so pruned telemetry gives disk space back');
+    logger.info(
+        'database: switched to incremental vacuum, so pruned telemetry gives disk space back',
+    );
 }

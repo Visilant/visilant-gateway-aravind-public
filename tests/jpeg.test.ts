@@ -28,17 +28,33 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe('readJpegProfile', () => {
     it('identifies a baseline JPEG', () => {
         if (!haveMagick) return;
-        expect(readJpegProfile(readFileSync(baseline))).toEqual({ isJpeg: true, isBaseline: true, orientation: 1 });
+        expect(readJpegProfile(readFileSync(baseline))).toEqual({
+            isJpeg: true,
+            isBaseline: true,
+            orientation: 1,
+        });
     });
 
     it('identifies a progressive JPEG as needing normalisation', () => {
         if (!haveMagick) return;
-        expect(readJpegProfile(readFileSync(progressive))).toEqual({ isJpeg: true, isBaseline: false, orientation: 1 });
+        expect(readJpegProfile(readFileSync(progressive))).toEqual({
+            isJpeg: true,
+            isBaseline: false,
+            orientation: 1,
+        });
     });
 
     it('rejects data that is not a JPEG at all', () => {
-        expect(readJpegProfile(Buffer.from('not an image'))).toEqual({ isJpeg: false, isBaseline: false, orientation: 1 });
-        expect(readJpegProfile(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toEqual({ isJpeg: false, isBaseline: false, orientation: 1 });
+        expect(readJpegProfile(Buffer.from('not an image'))).toEqual({
+            isJpeg: false,
+            isBaseline: false,
+            orientation: 1,
+        });
+        expect(readJpegProfile(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toEqual({
+            isJpeg: false,
+            isBaseline: false,
+            orientation: 1,
+        });
     });
 
     it('does not treat a truncated file as baseline', () => {
@@ -50,8 +66,15 @@ describe('readJpegProfile', () => {
 // Android cameras record a turned phone as an EXIF tag instead of rotating the pixels,
 // and img2dcm drops EXIF. Missing this is what put one eye upside down in the PACS.
 describe('readJpegProfile orientation', () => {
-    it.each([[6, true], [3, false]])('reads orientation %i (little-endian %s)', (value, little) => {
-        expect(readJpegProfile(jpegWithOrientation(value, little))).toEqual({ isJpeg: true, isBaseline: true, orientation: value });
+    it.each([
+        [6, true],
+        [3, false],
+    ])('reads orientation %i (little-endian %s)', (value, little) => {
+        expect(readJpegProfile(jpegWithOrientation(value, little))).toEqual({
+            isJpeg: true,
+            isBaseline: true,
+            orientation: value,
+        });
     });
 
     it('treats a JPEG without EXIF as upright', () => {
@@ -59,9 +82,15 @@ describe('readJpegProfile orientation', () => {
     });
 
     it('ignores an APP1 segment that is XMP rather than EXIF', () => {
-        const xmp = segment(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>', 'latin1'));
+        const xmp = segment(
+            0xe1,
+            Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>', 'latin1'),
+        );
         const jpeg = jpegWithOrientation(undefined);
-        expect(readJpegProfile(Buffer.concat([jpeg.subarray(0, 2), xmp, jpeg.subarray(2)])).orientation).toBe(1);
+        expect(
+            readJpegProfile(Buffer.concat([jpeg.subarray(0, 2), xmp, jpeg.subarray(2)]))
+                .orientation,
+        ).toBe(1);
     });
 
     it('ignores an out-of-range orientation value', () => {
@@ -70,6 +99,10 @@ describe('readJpegProfile orientation', () => {
 
     it('does not read past a truncated EXIF segment', () => {
         const jpeg = jpegWithOrientation(6);
-        expect(readJpegProfile(jpeg.subarray(0, 20))).toEqual({ isJpeg: true, isBaseline: false, orientation: 1 });
+        expect(readJpegProfile(jpeg.subarray(0, 20))).toEqual({
+            isJpeg: true,
+            isBaseline: false,
+            orientation: 1,
+        });
     });
 });

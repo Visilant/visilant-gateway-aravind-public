@@ -1,7 +1,24 @@
 import { Type, type TypeHelpOptions } from 'class-transformer';
 import {
-    ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsNumber, IsObject, IsOptional, Matches,
-    Max, MaxLength, Min, Validate, ValidateIf, ValidateNested, ValidatorConstraint, type ValidatorConstraintInterface,
+    ArrayMaxSize,
+    ArrayNotEmpty,
+    IsArray,
+    IsBoolean,
+    IsDefined,
+    IsIn,
+    IsInt,
+    IsNumber,
+    IsObject,
+    IsOptional,
+    Matches,
+    Max,
+    MaxLength,
+    Min,
+    Validate,
+    ValidateIf,
+    ValidateNested,
+    ValidatorConstraint,
+    type ValidatorConstraintInterface,
 } from 'class-validator';
 import { LIGHT_MODES } from './capture.dto';
 
@@ -25,24 +42,43 @@ export const MAX_ANONYMOUS_EVENT_BYTES = 8 * 1024;
 export const MAX_EVENT_BYTES = 32 * 1024;
 
 export const PHONE_EVENT_TYPES = [
-    'app.started', 'app.crashed', 'operation.failed', 'capture.taken', 'capture.uploaded', 'capture.upload_failed',
-    'yolo.autocapture', 'device.health', 'gateway.unreachable',
+    'app.started',
+    'app.crashed',
+    'operation.failed',
+    'capture.taken',
+    'capture.uploaded',
+    'capture.upload_failed',
+    'yolo.autocapture',
+    'device.health',
+    'gateway.unreachable',
 ] as const;
-export type PhoneEventType = typeof PHONE_EVENT_TYPES[number];
+export type PhoneEventType = (typeof PHONE_EVENT_TYPES)[number];
 
 // What a phone can emit before anyone signs in. Every other phone type needs a
 // signed-in request.
 export const PRE_SIGN_IN_EVENT_TYPES: readonly PhoneEventType[] = [
-    'app.started', 'app.crashed', 'operation.failed', 'device.health', 'gateway.unreachable',
+    'app.started',
+    'app.crashed',
+    'operation.failed',
+    'device.health',
+    'gateway.unreachable',
 ];
 
 // Written by the gateway itself, never accepted from a phone.
 export const GATEWAY_EVENT_TYPES = [
-    'gateway.started', 'gateway.heartbeat', 'gateway.stopped', 'gateway.unclean_shutdown', 'ai.assessed',
+    'gateway.started',
+    'gateway.heartbeat',
+    'gateway.stopped',
+    'gateway.unclean_shutdown',
+    'ai.assessed',
 ] as const;
-export type GatewayEventType = typeof GATEWAY_EVENT_TYPES[number];
+export type GatewayEventType = (typeof GATEWAY_EVENT_TYPES)[number];
 
-const CAPTURE_EVENTS: readonly string[] = ['capture.taken', 'capture.uploaded', 'capture.upload_failed'];
+const CAPTURE_EVENTS: readonly string[] = [
+    'capture.taken',
+    'capture.uploaded',
+    'capture.upload_failed',
+];
 
 // Lowercase only, so that one event cannot be stored twice under two spellings.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -55,9 +91,25 @@ const ERROR_CODE = /^(?=[A-Z0-9_]*[_0-9])[A-Z][A-Z0-9_]{1,63}$/;
 // worklist_refresh, capture_upload.
 const OPERATION = /^(?=[a-z0-9_]*_)[a-z][a-z0-9_]{1,63}$/;
 // android.app.ApplicationExitInfo REASON_*, lowercased.
-const EXIT_REASONS = ['unknown', 'exit_self', 'signaled', 'low_memory', 'crash', 'crash_native', 'anr', 'initialization_failure',
-    'permission_change', 'excessive_resource_usage', 'user_requested', 'user_stopped', 'dependency_died', 'other', 'freezer',
-    'package_state_change', 'package_updated'];
+const EXIT_REASONS = [
+    'unknown',
+    'exit_self',
+    'signaled',
+    'low_memory',
+    'crash',
+    'crash_native',
+    'anr',
+    'initialization_failure',
+    'permission_change',
+    'excessive_resource_usage',
+    'user_requested',
+    'user_stopped',
+    'dependency_died',
+    'other',
+    'freezer',
+    'package_state_change',
+    'package_updated',
+];
 const SHA256 = /^[a-f0-9]{64}$/;
 const DEVICE_MODEL = /^[A-Za-z0-9 ._()+-]{1,64}$/;
 const JAVA_CLASS = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
@@ -71,9 +123,14 @@ class UtcTimestamp implements ValidatorConstraintInterface {
         if (typeof value !== 'string' || !TIMESTAMP.test(value)) return false;
         const time = Date.parse(value);
         // Date.parse rolls 2026-02-30 over to March; comparing the date part catches it.
-        return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
+        return (
+            Number.isFinite(time) &&
+            new Date(time).toISOString().slice(0, 19) === value.slice(0, 19)
+        );
     }
-    defaultMessage(): string { return '$property must be an ISO 8601 UTC timestamp, for example 2026-11-12T03:10:00.000Z'; }
+    defaultMessage(): string {
+        return '$property must be an ISO 8601 UTC timestamp, for example 2026-11-12T03:10:00.000Z';
+    }
 }
 
 // ---- payloads, one per type -------------------------------------------------------
@@ -107,7 +164,11 @@ export class AppCrashedPayload {
     @IsOptional() @IsIn(EXIT_REASONS) exit_reason?: string;
     // For exit_info: the session that crashed. session_id is the launch reporting it.
     @IsOptional() @Matches(UUID) crashed_session_id?: string;
-    @IsOptional() @IsArray() @ArrayMaxSize(64) @ValidateNested({ each: true }) @Type(() => StackFrame)
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(64)
+    @ValidateNested({ each: true })
+    @Type(() => StackFrame)
     stack_frames?: StackFrame[];
 }
 
@@ -159,7 +220,11 @@ export class YoloAutocapturePayload {
     @IsIn(['fired', 'timed_out', 'cancelled']) outcome!: string;
     @IsInt() @Min(0) frames_evaluated!: number;
     @IsOptional() @IsInt() @Min(0) time_to_trigger_ms?: number;
-    @IsOptional() @IsDefined() @ValidateNested() @Type(() => DetectionBox) winning_box?: DetectionBox;
+    @IsOptional()
+    @IsDefined()
+    @ValidateNested()
+    @Type(() => DetectionBox)
+    winning_box?: DetectionBox;
     @IsOptional() @IsNumber() @Min(0) @Max(1) winning_score?: number;
     @IsDefined() @ValidateNested() @Type(() => RejectedFrames) rejected_frames!: RejectedFrames;
     @IsOptional() @IsIn(['kept', 'retook']) operator_decision?: string;
@@ -171,7 +236,9 @@ export class DeviceHealthPayload {
     @IsBoolean() charging!: boolean;
     @IsOptional() @IsNumber() @Min(-40) @Max(120) battery_temp_c?: number;
     // Android PowerManager thermal status.
-    @IsOptional() @IsIn(['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown']) thermal_status?: string;
+    @IsOptional()
+    @IsIn(['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'])
+    thermal_status?: string;
     @IsInt() @Min(0) free_storage_bytes!: number;
     @IsIn(['wifi', 'cellular', 'ethernet', 'none', 'other']) network_kind!: string;
     @IsOptional() @IsInt() @Min(-127) @Max(0) wifi_rssi_dbm?: number;
@@ -214,7 +281,9 @@ const PAYLOAD_CLASSES: Record<PhoneEventType, new () => object> = {
 
 function payloadClass(options?: TypeHelpOptions): new () => object {
     const type = (options?.object as { type?: unknown } | undefined)?.type;
-    return typeof type === 'string' && Object.prototype.hasOwnProperty.call(PAYLOAD_CLASSES, type) ? PAYLOAD_CLASSES[type as PhoneEventType] : UnknownPayload;
+    return typeof type === 'string' && Object.prototype.hasOwnProperty.call(PAYLOAD_CLASSES, type)
+        ? PAYLOAD_CLASSES[type as PhoneEventType]
+        : UnknownPayload;
 }
 
 // ---- envelope ---------------------------------------------------------------------
@@ -224,7 +293,8 @@ export class TelemetryEventDto {
     @Matches(UUID_V7, { message: 'event_id must be a lowercase UUIDv7' })
     event_id!: string;
 
-    @IsInt() @IsIn([1])
+    @IsInt()
+    @IsIn([1])
     schema_version!: number;
 
     @IsIn(PHONE_EVENT_TYPES)
@@ -240,7 +310,11 @@ export class TelemetryEventDto {
     session_id!: string;
 
     // Required on capture.* events; optional, but checked, everywhere else.
-    @ValidateIf((o: TelemetryEventDto) => CAPTURE_EVENTS.includes(o.type) || (o.capture_id !== undefined && o.capture_id !== null))
+    @ValidateIf(
+        (o: TelemetryEventDto) =>
+            CAPTURE_EVENTS.includes(o.type) ||
+            (o.capture_id !== undefined && o.capture_id !== null),
+    )
     @Matches(LOCAL_ID)
     capture_id?: string | null;
 
@@ -248,13 +322,19 @@ export class TelemetryEventDto {
     @Matches(LOCAL_ID)
     screening_id?: string | null;
 
-    @IsDefined() @IsObject() @ValidateNested() @Type(payloadClass)
+    @IsDefined()
+    @IsObject()
+    @ValidateNested()
+    @Type(payloadClass)
     payload!: object;
 }
 
 export class TelemetryBatchDto {
-    @IsArray() @ArrayNotEmpty() @ArrayMaxSize(MAX_EVENTS_PER_REQUEST)
-    @ValidateNested({ each: true }) @Type(() => TelemetryEventDto)
+    @IsArray()
+    @ArrayNotEmpty()
+    @ArrayMaxSize(MAX_EVENTS_PER_REQUEST)
+    @ValidateNested({ each: true })
+    @Type(() => TelemetryEventDto)
     events!: TelemetryEventDto[];
 }
 

@@ -8,15 +8,21 @@ import { stopChild } from '../src/setup/child-stop';
 // gateway.stopped is never written. The launcher asks over IPC instead.
 
 function child(mode: 'graceful' | 'stubborn') {
-    const proc = fork(path.join(__dirname, 'fixtures/ipc-child.js'), [mode], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-    const ready = new Promise<void>((resolve) => proc.once('message', () => resolve()));
+    const proc = fork(path.join(__dirname, 'fixtures/ipc-child.js'), [mode], {
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    const ready = new Promise<void>(resolve => proc.once('message', () => resolve()));
     return { proc, ready };
 }
 
 test('stopChild asks over IPC and the child exits on its own', async () => {
     const { proc, ready } = child('graceful');
     await ready;
-    const acknowledged = new Promise((resolve) => proc.on('message', (m) => { if ((m as { type: string }).type === 'test.acknowledged') resolve(true); }));
+    const acknowledged = new Promise(resolve =>
+        proc.on('message', m => {
+            if ((m as { type: string }).type === 'test.acknowledged') resolve(true);
+        }),
+    );
     expect(await stopChild(proc, 5_000)).toBe('graceful');
     expect(await acknowledged).toBe(true);
     expect(proc.exitCode).toBe(0);
@@ -33,7 +39,7 @@ test('stopChild on a child already gone returns at once', async () => {
     const { proc, ready } = child('graceful');
     await ready;
     proc.kill();
-    await new Promise((resolve) => proc.once('exit', resolve));
+    await new Promise(resolve => proc.once('exit', resolve));
     expect(await stopChild(proc, 5_000)).toBe('exited');
 });
 
@@ -43,7 +49,11 @@ describe('onShutdownRequest', () => {
     }
 
     test.each([
-        ['the launcher message', (p: EventEmitter) => p.emit('message', SHUTDOWN_MESSAGE), 'launcher'],
+        [
+            'the launcher message',
+            (p: EventEmitter) => p.emit('message', SHUTDOWN_MESSAGE),
+            'launcher',
+        ],
         ['SIGTERM', (p: EventEmitter) => p.emit('SIGTERM'), 'SIGTERM'],
         ['SIGINT', (p: EventEmitter) => p.emit('SIGINT'), 'SIGINT'],
         ['the launcher going away', (p: EventEmitter) => p.emit('disconnect'), 'launcher_gone'],

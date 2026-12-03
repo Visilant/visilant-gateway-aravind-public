@@ -9,7 +9,10 @@ export const SHUTDOWN_MESSAGE = { type: 'gateway.shutdown' } as const;
 
 export type ShutdownReason = 'launcher' | 'launcher_gone' | 'SIGTERM' | 'SIGINT';
 
-export function onShutdownRequest(handler: (reason: ShutdownReason) => void, proc: NodeJS.Process = process): void {
+export function onShutdownRequest(
+    handler: (reason: ShutdownReason) => void,
+    proc: NodeJS.Process = process,
+): void {
     let requested = false;
     const request = (reason: ShutdownReason) => {
         if (requested) return;
@@ -19,7 +22,8 @@ export function onShutdownRequest(handler: (reason: ShutdownReason) => void, pro
     proc.on('SIGTERM', () => request('SIGTERM'));
     proc.on('SIGINT', () => request('SIGINT'));
     proc.on('message', (message: unknown) => {
-        if ((message as { type?: unknown } | null)?.type === SHUTDOWN_MESSAGE.type) request('launcher');
+        if ((message as { type?: unknown } | null)?.type === SHUTDOWN_MESSAGE.type)
+            request('launcher');
     });
     proc.once('disconnect', () => request('launcher_gone'));
 }

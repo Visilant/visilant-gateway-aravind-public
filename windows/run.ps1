@@ -23,6 +23,11 @@ if (Test-Path -LiteralPath $firewallScript) {
         if ($firewallResult -ne 'correct') {
             Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' Firewall rule ' + $firewallResult + ' for TCP port ' + $firewallPort + ' from the local subnet.') -ErrorAction SilentlyContinue
         }
+        $httpsPort = Get-GatewayHttpsPort -DataFolder $env:GATEWAY_SETUP_DIR
+        $httpsResult = Sync-GatewayHttpsFirewallRule -RuleName 'Visilant InSight-Gateway HTTPS' -Program (Join-Path $PSScriptRoot 'runtime\node.exe') -Port $httpsPort
+        if ($httpsResult -ne 'correct' -and $httpsResult -ne 'absent') {
+            Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' HTTPS firewall rule ' + $httpsResult + ' for TCP port ' + $httpsPort + ' from the local subnet.') -ErrorAction SilentlyContinue
+        }
     } catch {
         Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' Firewall rule could not be checked: ' + $_.Exception.Message + ' Phones may be blocked. Run Gateway.cmd as administrator to repair it.') -ErrorAction SilentlyContinue
     }

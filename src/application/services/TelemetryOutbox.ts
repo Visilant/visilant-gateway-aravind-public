@@ -12,7 +12,12 @@ const RESYNC_EVERY_PRUNES = 144; // once a day
 const DELETE_CHUNK = 1000;
 const DAY_MS = 86_400_000;
 const MB = 1024 * 1024;
-const LIFECYCLE = new Set(['gateway.started', 'gateway.heartbeat', 'gateway.stopped', 'gateway.unclean_shutdown']);
+const LIFECYCLE = new Set([
+    'gateway.started',
+    'gateway.heartbeat',
+    'gateway.stopped',
+    'gateway.unclean_shutdown',
+]);
 
 type Level = 'normal' | 'over_outbox_cap' | 'over_unsent_cap';
 
@@ -47,7 +52,8 @@ export class TelemetryOutbox {
         if (this.diskLow) return false;
         if (LIFECYCLE.has(type)) return true;
         if (this.level === 'over_unsent_cap') return false;
-        if (this.level === 'over_outbox_cap') return authenticated !== false && type !== 'device.health';
+        if (this.level === 'over_outbox_cap')
+            return authenticated !== false && type !== 'device.health';
         return true;
     }
 
@@ -61,7 +67,10 @@ export class TelemetryOutbox {
     }
 
     confirmed({ count, bytes }: { count: number; bytes: number }): void {
-        this.unsent = { count: Math.max(0, this.unsent.count - count), bytes: Math.max(0, this.unsent.bytes - bytes) };
+        this.unsent = {
+            count: Math.max(0, this.unsent.count - count),
+            bytes: Math.max(0, this.unsent.bytes - bytes),
+        };
         this.updateLevel();
     }
 
@@ -70,14 +79,20 @@ export class TelemetryOutbox {
             this.unsent = await this.repository.unsentTotals();
             this.updateLevel();
         } catch (err) {
-            this.logger.error(`telemetry outbox: could not read the unsent totals; caps apply from new rows only: ${err instanceof Error ? err.message : String(err)}`);
+            this.logger.error(
+                `telemetry outbox: could not read the unsent totals; caps apply from new rows only: ${err instanceof Error ? err.message : String(err)}`,
+            );
         }
         await this.refreshDisk();
         await this.prune();
         if (this.timers.length) return;
         this.timers = [
-            setInterval(() => { void this.prune(); }, PRUNE_INTERVAL_MS),
-            setInterval(() => { void this.refreshDisk(); }, DISK_INTERVAL_MS),
+            setInterval(() => {
+                void this.prune();
+            }, PRUNE_INTERVAL_MS),
+            setInterval(() => {
+                void this.refreshDisk();
+            }, DISK_INTERVAL_MS),
         ];
         for (const timer of this.timers) timer.unref();
     }
@@ -89,12 +104,19 @@ export class TelemetryOutbox {
 
     async refreshDisk(): Promise<void> {
         const floor = this.config.telemetry.min_free_disk_mb;
-        const free = await this.disk.freeBytes([path.dirname(path.resolve(this.config.database_path)), path.resolve(this.config.storage_root)]);
+        const free = await this.disk.freeBytes([
+            path.dirname(path.resolve(this.config.database_path)),
+            path.resolve(this.config.storage_root),
+        ]);
         const low = free !== null && free < floor * MB;
         if (low && !this.diskLow) {
-            this.logger.error(`telemetry: less than ${floor} MB free on the gateway's disk. No telemetry is stored until there is more, so captures keep room. Free disk space on this computer.`);
+            this.logger.error(
+                `telemetry: less than ${floor} MB free on the gateway's disk. No telemetry is stored until there is more, so captures keep room. Free disk space on this computer.`,
+            );
         } else if (!low && this.diskLow) {
-            this.logger.info('telemetry: free disk is back above the floor; telemetry is stored again');
+            this.logger.info(
+                'telemetry: free disk is back above the floor; telemetry is stored again',
+            );
         }
         this.diskLow = low;
     }
@@ -103,8 +125,10 @@ export class TelemetryOutbox {
         try {
             const { max_outbox_mb, retention_days } = this.config.telemetry;
             const capBytes = max_outbox_mb * MB;
-            let removed = await this.repository.deleteSentBefore(new Date(Date.now() - retention_days * DAY_MS).toISOString());
-            while (await this.repository.databaseBytes() > capBytes) {
+            let removed = await this.repository.deleteSentBefore(
+                new Date(Date.now() - retention_days * DAY_MS).toISOString(),
+            );
+            while ((await this.repository.databaseBytes()) > capBytes) {
                 const deleted = await this.repository.deleteOldestSent(DELETE_CHUNK);
                 if (deleted === 0) break;
                 removed += deleted;
@@ -119,26 +143,32 @@ export class TelemetryOutbox {
                 this.updateLevel();
             }
         } catch (err) {
-            this.logger.error(`telemetry prune failed; nothing unsent was deleted and it runs again in 10 min: ${err instanceof Error ? err.message : String(err)}`);
+            this.logger.error(
+                `telemetry prune failed; nothing unsent was deleted and it runs again in 10 min: ${err instanceof Error ? err.message : String(err)}`,
+            );
         }
     }
 
     private updateLevel(): void {
         const { max_outbox_mb, max_unsent_mb } = this.config.telemetry;
-        const level: Level = this.unsent.bytes > max_unsent_mb * MB ? 'over_unsent_cap'
-            : this.unsent.bytes > max_outbox_mb * MB ? 'over_outbox_cap' : 'normal';
+        const level: Level =
+            this.unsent.bytes > max_unsent_mb * MB
+                ? 'over_unsent_cap'
+                : this.unsent.bytes > max_outbox_mb * MB
+                  ? 'over_outbox_cap'
+                  : 'normal';
         if (level === this.level) return;
         if (level === 'over_outbox_cap' && this.level === 'normal') {
             this.logger.error(
                 `telemetry outbox: unsent events are over telemetry.max_outbox_mb (${max_outbox_mb} MB). ` +
-                'Events sent without sign-in and device.health are dropped until central confirms the backlog; signed-in crash, capture and AI events are still kept. ' +
-                'Check that the gateway can reach telemetry.central_url, or export the backlog with GET /telemetry/export.'
+                    'Events sent without sign-in and device.health are dropped until central confirms the backlog; signed-in crash, capture and AI events are still kept. ' +
+                    'Check that the gateway can reach telemetry.central_url, or export the backlog with GET /telemetry/export.',
             );
         } else if (level === 'over_unsent_cap') {
             this.logger.error(
                 `telemetry outbox: unsent events are over telemetry.max_unsent_mb (${max_unsent_mb} MB). ` +
-                'Only the gateway lifecycle (start, heartbeat, stop) is stored until central confirms the backlog. ' +
-                'Check that the gateway can reach telemetry.central_url, or export the backlog with GET /telemetry/export.'
+                    'Only the gateway lifecycle (start, heartbeat, stop) is stored until central confirms the backlog. ' +
+                    'Check that the gateway can reach telemetry.central_url, or export the backlog with GET /telemetry/export.',
             );
         } else if (level === 'normal') {
             this.logger.info('telemetry outbox: back under the caps; every event is stored again');

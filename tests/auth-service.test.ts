@@ -41,7 +41,9 @@ beforeEach(async () => {
     auth = new AuthService(config, users, secrets);
 });
 
-afterEach(async () => { await database.destroy(); });
+afterEach(async () => {
+    await database.destroy();
+});
 
 describe('signIn', () => {
     it('issues tokens and the user shape the app expects', async () => {
@@ -70,14 +72,20 @@ describe('signIn', () => {
     // Distinguishing the two would let someone enumerate which accounts exist.
     it('gives the same message for a wrong password and an unknown account', async () => {
         await seedUser();
-        const wrongPassword = await auth.signIn('nurse@aravind.org', 'wrong').catch((e: Error) => e.message);
-        const noSuchUser = await auth.signIn('nobody@aravind.org', 'wrong').catch((e: Error) => e.message);
+        const wrongPassword = await auth
+            .signIn('nurse@aravind.org', 'wrong')
+            .catch((e: Error) => e.message);
+        const noSuchUser = await auth
+            .signIn('nobody@aravind.org', 'wrong')
+            .catch((e: Error) => e.message);
         expect(wrongPassword).toBe(noSuchUser);
     });
 
     it('rejects a deactivated account even with the right password', async () => {
         await seedUser({ active: false });
-        await expect(auth.signIn('nurse@aravind.org', 'correct-horse')).rejects.toThrow(InvalidCredentialsError);
+        await expect(auth.signIn('nurse@aravind.org', 'correct-horse')).rejects.toThrow(
+            InvalidCredentialsError,
+        );
     });
 
     it('never returns the password hash', async () => {
@@ -126,7 +134,7 @@ describe('authenticate', () => {
         const { token } = await auth.signIn('nurse@aravind.org', 'correct-horse');
 
         expect((await auth.authenticate(`Bearer ${token}`))?.id).toBe('u1');
-        expect((await auth.authenticate(token))?.id).toBe('u1');   // bare token too
+        expect((await auth.authenticate(token))?.id).toBe('u1'); // bare token too
     });
 
     it.each([
@@ -149,7 +157,7 @@ describe('authenticate', () => {
 describe('SecretService', () => {
     it('generates a secret pair on first use and reuses it afterwards', async () => {
         const first = await secrets.getSigningSecrets();
-        const fresh = new SecretService(logger as never, settings);   // as if restarted
+        const fresh = new SecretService(logger as never, settings); // as if restarted
         const second = await fresh.getSigningSecrets();
 
         expect(second).toEqual(first);
@@ -167,13 +175,17 @@ describe('SecretService', () => {
         await seedUser();
         const { token } = await auth.signIn('nurse@aravind.org', 'correct-horse');
 
-        const restarted = new AuthService(config, users, new SecretService(logger as never, settings));
+        const restarted = new AuthService(
+            config,
+            users,
+            new SecretService(logger as never, settings),
+        );
         expect((await restarted.authenticate(`Bearer ${token}`))?.id).toBe('u1');
     });
 
     it('never writes a secret value to the log', async () => {
         const { access } = await secrets.getSigningSecrets();
-        const logged = logger.info.mock.calls.map((c) => String(c[0])).join(' ');
+        const logged = logger.info.mock.calls.map(c => String(c[0])).join(' ');
         expect(logged).not.toContain(access);
     });
 });

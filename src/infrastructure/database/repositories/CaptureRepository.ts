@@ -1,3 +1,5 @@
+// SQL access for the capture queue table. CaptureService enqueues, SyncWorker claims and marks rows,
+// RetentionService prunes files for old SENT rows.
 import { profile } from '../../../infrastructure/diagnostics';
 import { Inject, Service } from 'typedi';
 import { DataSource, In, IsNull, LessThanOrEqual, Or, Repository } from 'typeorm';
@@ -35,7 +37,11 @@ export class CaptureRepository {
 
     @profile('db.capture.findByStatus')
     findByStatus(status: CaptureStatus, limit = 100): Promise<CaptureEntity[]> {
-        return this.repo.find({ where: { status }, order: { created_at: 'DESC', id: 'DESC' }, take: limit });
+        return this.repo.find({
+            where: { status },
+            order: { created_at: 'DESC', id: 'DESC' },
+            take: limit,
+        });
     }
 
     @profile('db.capture.countInSeries')
@@ -59,7 +65,10 @@ export class CaptureRepository {
 
     @profile('db.capture.findByDiagnosticRunId')
     findByDiagnosticRunId(runId: string): Promise<CaptureEntity[]> {
-        return this.repo.find({ where: { diagnostic_run_id: runId }, order: { created_at: 'ASC', id: 'ASC' } });
+        return this.repo.find({
+            where: { diagnostic_run_id: runId },
+            order: { created_at: 'ASC', id: 'ASC' },
+        });
     }
 
     // SENT rows past the retention window, newest first. The caller removes the files of
@@ -79,7 +88,7 @@ export class CaptureRepository {
     // Timestamps are ISO8601 UTC strings, which compare correctly as text.
     @profile('db.capture.claimDue')
     async claimDue(limit: number, now: string): Promise<CaptureEntity[]> {
-        return this.database.transaction(async (manager) => {
+        return this.database.transaction(async manager => {
             const repo = manager.getRepository(CaptureEntity);
             const due = await repo.find({
                 where: {
@@ -92,8 +101,11 @@ export class CaptureRepository {
 
             if (due.length === 0) return [];
 
-            await repo.update({ id: In(due.map((row) => row.id)) }, { status: CaptureStatus.SENDING });
-            return due.map((row) => ({ ...row, status: CaptureStatus.SENDING }));
+            await repo.update(
+                { id: In(due.map(row => row.id)) },
+                { status: CaptureStatus.SENDING },
+            );
+            return due.map(row => ({ ...row, status: CaptureStatus.SENDING }));
         });
     }
 
@@ -156,13 +168,26 @@ export class CaptureRepository {
     }
 
     async diagnosticSnapshot(now: string): Promise<Record<string, number | null>> {
-        const row = await this.repo.createQueryBuilder('c')
+        const row = await this.repo
+            .createQueryBuilder('c')
             .select('COUNT(*)', 'row_count')
-            .addSelect("SUM(c.status = 'PENDING' AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= :now))", 'due')
+            .addSelect(
+                "SUM(c.status = 'PENDING' AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= :now))",
+                'due',
+            )
             .addSelect("SUM(c.status = 'PENDING' AND c.next_attempt_at > :now)", 'deferred')
-            .addSelect("MIN(CASE WHEN c.status = 'PENDING' THEN COALESCE(c.enqueued_at,c.created_at) END)", 'oldest')
-            .setParameter('now', now).getRawOne();
-        return { row_count: Number(row.row_count), due: Number(row.due), deferred: Number(row.deferred), oldest_age_ms: row.oldest ? Date.parse(now) - Date.parse(row.oldest) : null };
+            .addSelect(
+                "MIN(CASE WHEN c.status = 'PENDING' THEN COALESCE(c.enqueued_at,c.created_at) END)",
+                'oldest',
+            )
+            .setParameter('now', now)
+            .getRawOne();
+        return {
+            row_count: Number(row.row_count),
+            due: Number(row.due),
+            deferred: Number(row.deferred),
+            oldest_age_ms: row.oldest ? Date.parse(now) - Date.parse(row.oldest) : null,
+        };
     }
 
     // Returns SENDING rows to PENDING. Single-process gateway, so on startup any row

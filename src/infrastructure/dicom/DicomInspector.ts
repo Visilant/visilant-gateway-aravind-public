@@ -1,3 +1,4 @@
+// Reads a stored .dcm back (embedded JPEG and an allowlisted tag set) for the web UI preview routes.
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -27,7 +28,11 @@ export interface CaptureTags {
     sop_instance_uid: string | null;
     modality: string | null;
     image_laterality: string | null;
-    anatomic_region: { code_value: string | null; coding_scheme_designator: string | null; code_meaning: string | null } | null;
+    anatomic_region: {
+        code_value: string | null;
+        coding_scheme_designator: string | null;
+        code_meaning: string | null;
+    } | null;
     illumination: { code_value: string | null; code_meaning: string | null } | null;
     light_path_filter: { code_value: string | null; code_meaning: string | null } | null;
     transfer_syntax_uid: string | null;
@@ -69,18 +74,25 @@ export function pickTags(dataset: DicomJsonDataset): CaptureTags {
         sop_instance_uid: getString(dataset, Tag.SOPInstanceUID),
         modality: getString(dataset, Tag.Modality),
         image_laterality: getString(dataset, Tag.ImageLaterality),
-        anatomic_region: regionItem ? {
-            code_value: getString(regionItem, Tag.CodeValue),
-            coding_scheme_designator: getString(regionItem, Tag.CodingSchemeDesignator),
-            code_meaning: getString(regionItem, Tag.CodeMeaning),
-        } : null,
+        anatomic_region: regionItem
+            ? {
+                  code_value: getString(regionItem, Tag.CodeValue),
+                  coding_scheme_designator: getString(regionItem, Tag.CodingSchemeDesignator),
+                  code_meaning: getString(regionItem, Tag.CodeMeaning),
+              }
+            : null,
         illumination: illuminationItem
             ? {
-                code_value: getString(illuminationItem, Tag.CodeValue),
-                code_meaning: getString(illuminationItem, Tag.CodeMeaning),
-            }
+                  code_value: getString(illuminationItem, Tag.CodeValue),
+                  code_meaning: getString(illuminationItem, Tag.CodeMeaning),
+              }
             : null,
-        light_path_filter: filterItem ? { code_value: getString(filterItem, Tag.CodeValue), code_meaning: getString(filterItem, Tag.CodeMeaning) } : null,
+        light_path_filter: filterItem
+            ? {
+                  code_value: getString(filterItem, Tag.CodeValue),
+                  code_meaning: getString(filterItem, Tag.CodeMeaning),
+              }
+            : null,
         transfer_syntax_uid: getString(dataset, Tag.TransferSyntaxUID),
         private_creator: getString(dataset, Tag.PrivateCreator),
         assessment,
@@ -89,7 +101,9 @@ export function pickTags(dataset: DicomJsonDataset): CaptureTags {
 }
 
 // Absent (blue and slit captures) is not an error; present but not a valid assessment is.
-function readAssessment(dataset: DicomJsonDataset): Pick<CaptureTags, 'assessment' | 'assessment_error'> {
+function readAssessment(
+    dataset: DicomJsonDataset,
+): Pick<CaptureTags, 'assessment' | 'assessment_error'> {
     const raw = getString(dataset, Tag.VisilantAssessment);
     if (raw === null) {
         // A BulkDataURI that could not be read back is present-but-unreadable, not absent.
@@ -135,8 +149,14 @@ export class DicomInspector extends DicomClient {
             // that 10 does not sort before 2.
             const prefix = `${path.basename(file)}.`;
             const fragments = (await fs.readdir(work))
-                .map((name) => ({ name, match: name.startsWith(prefix) ? /\.(\d+)\.raw$/.exec(name) : null }))
-                .filter((entry): entry is { name: string; match: RegExpExecArray } => entry.match !== null)
+                .map(name => ({
+                    name,
+                    match: name.startsWith(prefix) ? /\.(\d+)\.raw$/.exec(name) : null,
+                }))
+                .filter(
+                    (entry): entry is { name: string; match: RegExpExecArray } =>
+                        entry.match !== null,
+                )
                 .map(({ name, match }) => ({ name, index: Number(match[1]) }))
                 .filter(({ index }) => index > 0)
                 .sort((a, b) => a.index - b.index);
@@ -147,7 +167,8 @@ export class DicomInspector extends DicomClient {
                 const bytes = await fs.readFile(fragment);
                 // Anything other than a JPEG SOI (JPEG 2000, RLE) cannot be served as
                 // image/jpeg.
-                if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new PixelDataNotEncapsulatedError();
+                if (bytes[0] !== 0xff || bytes[1] !== 0xd8)
+                    throw new PixelDataNotEncapsulatedError();
                 return bytes;
             }
             throw new PixelDataNotEncapsulatedError();
@@ -171,13 +192,18 @@ export class DicomInspector extends DicomClient {
             // a private temporary copy; the original capture is never modified.
             const metadata = path.join(work, 'metadata.dcm');
             await fs.copyFile(file, metadata);
-            await this.run(BIN.dcmodify, ['-nb', '-e', 'PixelData', metadata], 'dcmodify', LOCAL_TIMEOUT_MS);
+            await this.run(
+                BIN.dcmodify,
+                ['-nb', '-e', 'PixelData', metadata],
+                'dcmodify',
+                LOCAL_TIMEOUT_MS,
+            );
             const json = await this.run(
                 BIN.dcm2json,
                 ['+m', '+b', '+bd', work, metadata],
                 'dcm2json',
                 LOCAL_TIMEOUT_MS,
-                TAGS_MAX_BUFFER
+                TAGS_MAX_BUFFER,
             );
             let dataset: DicomJsonDataset;
             try {
@@ -186,7 +212,8 @@ export class DicomInspector extends DicomClient {
                 // Nothing from the payload is logged: it is PHI.
                 throw new DicomJsonParseError();
             }
-            if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset)) throw new DicomJsonParseError();
+            if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset))
+                throw new DicomJsonParseError();
             await inlineBulkElement(dataset, Tag.VisilantAssessment, work);
             return pickTags(dataset);
         } finally {
@@ -197,7 +224,11 @@ export class DicomInspector extends DicomClient {
 
 // Replaces a BulkDataURI with the text it points at. Only the basename of the URI is
 // used, joined to our own directory, so a URI cannot make us read anywhere else.
-async function inlineBulkElement(dataset: DicomJsonDataset, tag: string, work: string): Promise<void> {
+async function inlineBulkElement(
+    dataset: DicomJsonDataset,
+    tag: string,
+    work: string,
+): Promise<void> {
     const element = dataset[tag];
     if (!element?.BulkDataURI || element.Value !== undefined) return;
     const bulkFile = path.join(work, path.basename(element.BulkDataURI));

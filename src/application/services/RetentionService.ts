@@ -1,3 +1,5 @@
+// Deletes old SENT DICOM files to bound disk use. SyncWorker calls it after each send; src/index.ts
+// calls it once at boot.
 import { Inject, Service } from 'typedi';
 import type { GatewayConfig } from '../../config';
 import { CaptureRepository } from '../../infrastructure/database/repositories';
@@ -36,7 +38,9 @@ export class RetentionService {
                     removed++;
                 } catch (err) {
                     // A path under storage_root, never patient data.
-                    this.logger.error(`retention: could not remove the file of capture ${row.id}: ${err instanceof Error ? err.message : String(err)}`);
+                    this.logger.error(
+                        `retention: could not remove the file of capture ${row.id}: ${err instanceof Error ? err.message : String(err)}`,
+                    );
                 }
             }
             if (scope === 'incremental' || rows.length < PAGE) break;
@@ -44,7 +48,9 @@ export class RetentionService {
         }
 
         if (removed > 0) {
-            this.logger.info(`retention: removed ${removed} sent file(s) beyond the last ${this.config.retention_keep_count}`);
+            this.logger.info(
+                `retention: removed ${removed} sent file(s) beyond the last ${this.config.retention_keep_count}`,
+            );
         }
         return { removed };
     }

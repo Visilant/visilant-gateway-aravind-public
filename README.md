@@ -1,3 +1,7 @@
+> **Read-only mirror.** This repository is published automatically from Visilant's main
+> repository. Changes pushed or proposed here are overwritten by the next sync; to report a
+> problem, contact your Visilant team.
+
 # Visilant Gateway
 
 The Visilant Gateway is a small on-premises service that connects the Visilant eye-capture

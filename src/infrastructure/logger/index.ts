@@ -22,7 +22,9 @@ export function createLogger(options: LoggerOptions = {}): winston.Logger {
     const format = winston.format.combine(
         winston.format.timestamp(),
         winston.format.errors({ stack: true }),
-        winston.format.printf(({ level, message, timestamp }) => `${timestamp} ${level}: ${message}`)
+        winston.format.printf(
+            ({ level, message, timestamp }) => `${timestamp} ${level}: ${message}`,
+        ),
     );
     const transports: winston.transport[] = [new winston.transports.Console()];
     const directory = options.directory ?? process.env.GATEWAY_LOG_DIR;
@@ -39,10 +41,16 @@ export function createLogger(options: LoggerOptions = {}): winston.Logger {
             });
             // A full or read-only disk must not take the process down with an unhandled
             // transport error. The console line still carries the detail.
-            file.on('error', () => { console.error('Gateway log file could not be written. Check the logs folder permissions and free space.'); });
+            file.on('error', () => {
+                console.error(
+                    'Gateway log file could not be written. Check the logs folder permissions and free space.',
+                );
+            });
             transports.push(file);
         } catch {
-            console.error('Gateway log folder could not be created. Check the data folder permissions.');
+            console.error(
+                'Gateway log folder could not be created. Check the data folder permissions.',
+            );
         }
     }
     return winston.createLogger({

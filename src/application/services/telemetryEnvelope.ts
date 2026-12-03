@@ -5,8 +5,13 @@ import type { TelemetryEventEntity } from '../../infrastructure/database';
 // quarantine) never leaves.
 export function toEnvelope(row: TelemetryEventEntity): Record<string, unknown> {
     const {
-        seq: _seq, sent_at: _sentAt, push_attempts: _attempts, quarantined_at: _quarantinedAt, quarantine_reason: _reason,
-        payload, ...rest
+        seq: _seq,
+        sent_at: _sentAt,
+        push_attempts: _attempts,
+        quarantined_at: _quarantinedAt,
+        quarantine_reason: _reason,
+        payload,
+        ...rest
     } = row;
     return { ...rest, payload: JSON.parse(payload) as unknown };
 }

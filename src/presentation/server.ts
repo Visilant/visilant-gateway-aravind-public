@@ -1,16 +1,31 @@
+// Express app and routing-controllers wiring. Owns the auth hooks, the response envelope, the 404
+// fallback and the /ui dashboard. Controllers in ./controllers stay thin and call src/application services.
 import { performance } from 'perf_hooks';
 import { randomUUID } from 'crypto';
 import { diagnosticContext, diagnosticId, diagnostics } from '../infrastructure/diagnostics';
 import express from 'express';
 import { existsSync } from 'fs';
 import path from 'path';
-import type { Server } from 'http';
+import { createServer as createHttpServer, type Server } from 'http';
+import { createServer as createHttpsServer } from 'https';
+import type { Server as NetServer } from 'net';
 import { UnauthorizedError, useContainer, useExpressServer } from 'routing-controllers';
 import Container, { Inject, Service } from 'typedi';
 import type { GatewayConfig } from '../config';
+import { readTlsFiles } from '../config/tls';
 import type { Logger } from '../infrastructure/logger';
 import { CONFIG, LOGGER } from '../tokens';
-import { AuthController, CaptureController, DiagnosticsController, DicomPreviewController, HealthController, ScreeningController, SystemController, TelemetryController, WorklistController } from './controllers';
+import {
+    AuthController,
+    CaptureController,
+    DiagnosticsController,
+    DicomPreviewController,
+    HealthController,
+    ScreeningController,
+    SystemController,
+    TelemetryController,
+    WorklistController,
+} from './controllers';
 import { telemetryBodyLimits } from './telemetry-limits';
 import { ResponseEnvelopeInterceptor } from './response.interceptor';
 import { AuthService } from '../application/services';
@@ -23,6 +38,8 @@ import { WorklistDiagnosticsController } from './controllers/worklist-diagnostic
 
 @Service()
 export class GatewayServer {
+    private readonly servers: NetServer[] = [];
+
     constructor(
         @Inject(CONFIG) private readonly config: GatewayConfig,
         @Inject(LOGGER) private readonly logger: Logger,
@@ -32,7 +49,7 @@ export class GatewayServer {
         return Container.get(AuthService).authenticate(header);
     }
 
-    start(): Promise<Server> {
+    async start(): Promise<Server> {
         // routing-controllers resolves controllers and middlewares through TypeDI, so
         // they get the same singletons as everything else.
         useContainer(Container);
@@ -41,18 +58,34 @@ export class GatewayServer {
         app.disable('x-powered-by');
         app.use((req, res, next) => {
             const start = performance.now();
-            const context = { started_ms: start, run_id: diagnosticId(req.headers['x-diagnostic-run-id']), operation_id: diagnosticId(req.headers['x-diagnostic-operation-id']), request_id: diagnosticId(req.headers['x-diagnostic-request-id']) ?? randomUUID() };
+            const context = {
+                started_ms: start,
+                run_id: diagnosticId(req.headers['x-diagnostic-run-id']),
+                operation_id: diagnosticId(req.headers['x-diagnostic-operation-id']),
+                request_id: diagnosticId(req.headers['x-diagnostic-request-id']) ?? randomUUID(),
+            };
             res.setHeader('x-diagnostic-request-id', context.request_id);
             diagnosticContext.run(context, () => {
                 let completed = false;
                 const finish = (aborted: boolean) => {
-                    if (completed) return; completed = true;
-                    diagnosticContext.run(context, () => diagnostics.event('http.request', {
-                        method: req.method, route: req.route?.path ?? 'unmatched', status: res.statusCode,
-                        bytes: Number(req.headers['content-length']) || 0,
-                    }, performance.now() - start, aborted ? 'aborted' : 'ok'));
+                    if (completed) return;
+                    completed = true;
+                    diagnosticContext.run(context, () =>
+                        diagnostics.event(
+                            'http.request',
+                            {
+                                method: req.method,
+                                route: req.route?.path ?? 'unmatched',
+                                status: res.statusCode,
+                                bytes: Number(req.headers['content-length']) || 0,
+                            },
+                            performance.now() - start,
+                            aborted ? 'aborted' : 'ok',
+                        ),
+                    );
                 };
-                res.on('finish', () => finish(false)); res.on('close', () => finish(!res.writableFinished));
+                res.on('finish', () => finish(false));
+                res.on('close', () => finish(!res.writableFinished));
                 next();
             });
         });
@@ -65,9 +98,16 @@ export class GatewayServer {
             app.use((req, res, next) => {
                 res.on('finish', () => {
                     if (res.statusCode !== 200 || isLoopback(req.socket.remoteAddress)) return;
-                    const kind = req.method === 'POST' && req.path === '/signin' ? 'phone_signin_at' :
-                        req.method === 'GET' && req.path.replace(/\/$/, '') === '/worklist' ? 'worklist_at' : null;
-                    if (kind) void verification.observe(kind).catch(() => this.logger.warn('Could not record setup check.'));
+                    const kind =
+                        req.method === 'POST' && req.path === '/signin'
+                            ? 'phone_signin_at'
+                            : req.method === 'GET' && req.path.replace(/\/$/, '') === '/worklist'
+                              ? 'worklist_at'
+                              : null;
+                    if (kind)
+                        void verification
+                            .observe(kind)
+                            .catch(() => this.logger.warn('Could not record setup check.'));
                 });
                 next();
             });
@@ -76,13 +116,30 @@ export class GatewayServer {
         const ui = path.join(__dirname, 'ui');
         if (existsSync(path.join(ui, 'index.html'))) {
             app.get('/ui', (_req, res) => res.sendFile(path.join(ui, 'index.html')));
-            app.use('/ui', express.static(ui, { index: 'index.html', fallthrough: true, redirect: false }));
+            app.use(
+                '/ui',
+                express.static(ui, { index: 'index.html', fallthrough: true, redirect: false }),
+            );
         } else {
-            this.logger.warn(`ui directory not found at ${ui}; /ui is disabled. Run npm run build to copy it.`);
+            this.logger.warn(
+                `ui directory not found at ${ui}; /ui is disabled. Run npm run build to copy it.`,
+            );
         }
 
         useExpressServer(app, {
-            controllers: [SetupController, AuthController, HealthController, SystemController, WorklistController, CaptureController, DiagnosticsController, WorklistDiagnosticsController, DicomPreviewController, ScreeningController, TelemetryController],
+            controllers: [
+                SetupController,
+                AuthController,
+                HealthController,
+                SystemController,
+                WorklistController,
+                CaptureController,
+                DiagnosticsController,
+                WorklistDiagnosticsController,
+                DicomPreviewController,
+                ScreeningController,
+                TelemetryController,
+            ],
             middlewares: [ErrorHandlerMiddleware],
             interceptors: [ResponseEnvelopeInterceptor],
 
@@ -97,7 +154,7 @@ export class GatewayServer {
                 return !roles.length || roles.includes(user.role);
             },
             // Supplies @CurrentUser() — which is how a capture records who took it.
-            currentUserChecker: async (action) => {
+            currentUserChecker: async action => {
                 if (action.request.user) return action.request.user as UserEntity;
                 return (await this.authenticate(action.request.headers.authorization)) ?? undefined;
             },
@@ -128,16 +185,53 @@ export class GatewayServer {
             res.status(404).json({ error: 'not found' });
         });
 
-        return new Promise<Server>((resolve, reject) => {
-            // Bound to all interfaces: the Android app reaches this box over the
-            // hospital LAN, so localhost-only would make it unreachable.
-            const server = app.listen(this.config.listen_port, () => {
-                this.logger.info(
-                    `gateway listening on port ${this.config.listen_port} (centre ${this.config.centre_code})`
+        // Read before any port opens, so a bad certificate never leaves the gateway half-started.
+        const tlsFiles = this.config.https ? readTlsFiles(this.config.https) : null;
+        const server = await this.listen(
+            createHttpServer(app),
+            this.config.listen_port,
+            `gateway listening on port ${this.config.listen_port} (centre ${this.config.centre_code})`,
+        );
+        if (tlsFiles && this.config.https) {
+            try {
+                await this.listen(
+                    createHttpsServer(tlsFiles, app),
+                    this.config.https.port,
+                    `gateway serving HTTPS on port ${this.config.https.port}`,
                 );
+            } catch (err) {
+                await new Promise<void>(resolve => this.close(resolve));
+                throw err;
+            }
+        }
+        return server;
+    }
+
+    // Closes the HTTP and HTTPS listeners, then calls done.
+    close(done: () => void): void {
+        const open = this.servers.splice(0);
+        let pending = open.length;
+        if (pending === 0) {
+            done();
+            return;
+        }
+        for (const server of open)
+            server.close(() => {
+                if (--pending === 0) done();
+            });
+    }
+
+    // Bound to all interfaces: the Android app reaches this box over the hospital LAN,
+    // so localhost-only would make it unreachable.
+    private listen<T extends NetServer>(server: T, port: number, message: string): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(port, () => {
+                server.off('error', reject);
+                this.servers.push(server);
+                this.logger.info(message);
                 resolve(server);
             });
-            server.on('error', reject);
         });
     }
 }

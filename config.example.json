@@ -22,6 +22,7 @@
   "sync_interval_seconds": 30,
   "send_immediately": true,
   "max_send_attempts": 20,
+  "screening_expiry_days": 7,
   "telemetry": {
     "enabled": false
   }

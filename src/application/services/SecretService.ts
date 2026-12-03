@@ -1,3 +1,4 @@
+// Creates and caches the JWT signing secrets in the settings table. Used by AuthService.
 import { randomBytes } from 'crypto';
 import { Inject, Service } from 'typedi';
 import { SettingRepository } from '../../infrastructure/database/repositories';

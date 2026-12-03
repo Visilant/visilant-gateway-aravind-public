@@ -1,3 +1,4 @@
+// GET /health for operators and the app. HealthService decides what the report checks.
 import type { Response } from 'express';
 import { Get, JsonController, Res } from 'routing-controllers';
 import { Service } from 'typedi';

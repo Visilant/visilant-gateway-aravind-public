@@ -1,3 +1,4 @@
+// Modality worklist C-FIND with findscu. Called by WorklistService. Returns raw DICOM JSON datasets.
 import { diagnostics, profile } from '../diagnostics';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -42,10 +43,20 @@ export interface WorklistQuery {
     accessionNumber?: string;
 }
 
-export interface WorklistConversionCounts { extracted_files: number | null; converted_files: number; invalid_json: number; parsed_datasets: number }
+export interface WorklistConversionCounts {
+    extracted_files: number | null;
+    converted_files: number;
+    invalid_json: number;
+    parsed_datasets: number;
+}
 export class WorklistQueryError extends Error {
-    constructor(readonly code: string, readonly stage: 'query' | 'conversion') {
-        super(`Worklist ${stage} failed. Open Diagnostics → Explain this worklist for the next check.`);
+    constructor(
+        readonly code: string,
+        readonly stage: 'query' | 'conversion',
+    ) {
+        super(
+            `Worklist ${stage} failed. Open Diagnostics → Explain this worklist for the next check.`,
+        );
     }
 }
 
@@ -61,24 +72,44 @@ export class WorklistClient extends DicomClient {
     }
 
     @profile('worklist.query')
-    async query(node: MwlNodeConfig, query: WorklistQuery = {}, observe?: (counts: WorklistConversionCounts) => void,
-        inspect?: (dataset: DicomJsonDataset, index: number) => void): Promise<DicomJsonDataset[]> {
+    async query(
+        node: MwlNodeConfig,
+        query: WorklistQuery = {},
+        observe?: (counts: WorklistConversionCounts) => void,
+        inspect?: (dataset: DicomJsonDataset, index: number) => void,
+    ): Promise<DicomJsonDataset[]> {
         // Every response file holds patient demographics, so the whole directory is
         // temporary and removed in the finally below, success or not.
         const work = await fs.mkdtemp(path.join(os.tmpdir(), 'visilant-mwl-'));
-        const counts: WorklistConversionCounts = { extracted_files: null, converted_files: 0, invalid_json: 0, parsed_datasets: 0 };
+        const counts: WorklistConversionCounts = {
+            extracted_files: null,
+            converted_files: 0,
+            invalid_json: 0,
+            parsed_datasets: 0,
+        };
         let stage: 'query' | 'conversion' = 'query';
 
         try {
             await this.run(
                 BIN.findscu,
-                ['-W', node.host, String(node.port), '-aec', node.called_ae, '-aet', node.calling_ae,
-                    ...this.buildKeys(node, query), '-X', '-od', work],
+                [
+                    '-W',
+                    node.host,
+                    String(node.port),
+                    '-aec',
+                    node.called_ae,
+                    '-aet',
+                    node.calling_ae,
+                    ...this.buildKeys(node, query),
+                    '-X',
+                    '-od',
+                    work,
+                ],
                 'C-FIND (worklist)',
-                NETWORK_TIMEOUT_MS
+                NETWORK_TIMEOUT_MS,
             );
 
-            const files = (await fs.readdir(work)).filter((name) => name.endsWith('.dcm')).sort();
+            const files = (await fs.readdir(work)).filter(name => name.endsWith('.dcm')).sort();
             counts.extracted_files = files.length;
             diagnostics.event('worklist.responses', { count: files.length });
             const datasets: DicomJsonDataset[] = [];
@@ -89,19 +120,22 @@ export class WorklistClient extends DicomClient {
                     BIN.dcm2json,
                     [path.join(work, file)],
                     'dcm2json',
-                    NETWORK_TIMEOUT_MS
+                    NETWORK_TIMEOUT_MS,
                 );
                 counts.converted_files++;
                 try {
                     const dataset: unknown = JSON.parse(json);
-                    if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset)) throw new Error('Invalid dataset');
+                    if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset))
+                        throw new Error('Invalid dataset');
                     datasets.push(dataset as DicomJsonDataset);
                     counts.parsed_datasets++;
                 } catch {
                     counts.invalid_json++;
                     // One malformed response should not lose the rest of the worklist.
                     // No detail is logged: the payload is PHI.
-                    this.logger.error('worklist: discarded a response that was not valid DICOM JSON');
+                    this.logger.error(
+                        'worklist: discarded a response that was not valid DICOM JSON',
+                    );
                     continue;
                 }
                 inspect?.(datasets[datasets.length - 1], datasets.length);
@@ -109,9 +143,16 @@ export class WorklistClient extends DicomClient {
 
             return datasets;
         } catch (error) {
-            throw new WorklistQueryError(error instanceof ToolMissingError ? 'MWL_TOOL_UNAVAILABLE' :
-                error instanceof DicomTimeoutError ? 'MWL_TIMEOUT' :
-                    stage === 'conversion' ? 'MWL_CONVERSION_FAILED' : 'MWL_QUERY_FAILED', stage);
+            throw new WorklistQueryError(
+                error instanceof ToolMissingError
+                    ? 'MWL_TOOL_UNAVAILABLE'
+                    : error instanceof DicomTimeoutError
+                      ? 'MWL_TIMEOUT'
+                      : stage === 'conversion'
+                        ? 'MWL_CONVERSION_FAILED'
+                        : 'MWL_QUERY_FAILED',
+                stage,
+            );
         } finally {
             observe?.({ ...counts });
             await fs.rm(work, { recursive: true, force: true });
@@ -142,8 +183,12 @@ export class WorklistClient extends DicomClient {
         sps(Tag.ScheduledStationAETitle, node.scheduled_station_ae);
         sps(Tag.ScheduledProcedureStepStartDate, query.scheduledDate);
         for (const tag of SPS_RETURN_KEYS) {
-            if (tag !== Tag.Modality && tag !== Tag.ScheduledStationAETitle &&
-                tag !== Tag.ScheduledProcedureStepStartDate) sps(tag);
+            if (
+                tag !== Tag.Modality &&
+                tag !== Tag.ScheduledStationAETitle &&
+                tag !== Tag.ScheduledProcedureStepStartDate
+            )
+                sps(tag);
         }
 
         return keys;

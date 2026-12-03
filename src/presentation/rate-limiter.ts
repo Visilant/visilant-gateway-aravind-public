@@ -25,7 +25,13 @@ export class FixedWindowLimiter {
             this.windows.set(key, window);
         }
         if (window.count >= this.limit) {
-            return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((window.start + this.windowMs - now) / 1000)) };
+            return {
+                allowed: false,
+                retryAfterSeconds: Math.max(
+                    1,
+                    Math.ceil((window.start + this.windowMs - now) / 1000),
+                ),
+            };
         }
         window.count += 1;
         return { allowed: true };

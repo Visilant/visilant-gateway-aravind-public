@@ -54,7 +54,8 @@ export class DiagnosticsStore {
             return null;
         }
         const str = (value: unknown) => (typeof value === 'string' ? value : null);
-        const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+        const num = (value: unknown) =>
+            typeof value === 'number' && Number.isFinite(value) ? value : 0;
         return {
             segment_id: id,
             process_instance_id: str(data.process_instance_id),
@@ -69,7 +70,10 @@ export class DiagnosticsStore {
 
     // Streams events.jsonl line by line. A damaged line (power loss mid-write) is
     // counted, not fatal, and the file is never loaded whole.
-    async readEvents(id: string, keep: (event: SummaryEvent) => boolean = () => true): Promise<{ events: SummaryEvent[]; malformed: number }> {
+    async readEvents(
+        id: string,
+        keep: (event: SummaryEvent) => boolean = () => true,
+    ): Promise<{ events: SummaryEvent[]; malformed: number }> {
         const file = path.join(this.root, id, 'events.jsonl');
         const events: SummaryEvent[] = [];
         let malformed = 0;
@@ -78,7 +82,10 @@ export class DiagnosticsStore {
         } catch {
             return { events, malformed };
         }
-        const lines = readline.createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
+        const lines = readline.createInterface({
+            input: createReadStream(file, 'utf8'),
+            crlfDelay: Infinity,
+        });
         for await (const line of lines) {
             if (!line.trim()) continue;
             try {
@@ -99,7 +106,11 @@ export class DiagnosticsStore {
         const files: { file: string; name: string }[] = [];
         for (const name of SEGMENT_FILES) {
             const file = path.join(this.root, id, name);
-            try { await fs.access(file); } catch { continue; }
+            try {
+                await fs.access(file);
+            } catch {
+                continue;
+            }
             files.push({ file, name });
         }
         const zip = new ZipFile();

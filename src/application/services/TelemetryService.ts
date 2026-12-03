@@ -8,21 +8,35 @@ import { CONFIG, LOGGER } from '../../tokens';
 import { TelemetryOutbox } from './TelemetryOutbox';
 import { toEnvelope } from './telemetryEnvelope';
 import { PUSH_BATCH_SIZE, TelemetryPushWorker } from './TelemetryPushWorker';
-import { MAX_ANONYMOUS_EVENT_BYTES, MAX_EVENT_BYTES, PRE_SIGN_IN_EVENT_TYPES, type GatewayEventType, type TelemetryEventDto, type TelemetryIngestResultDto } from '../dto';
+import {
+    MAX_ANONYMOUS_EVENT_BYTES,
+    MAX_EVENT_BYTES,
+    PRE_SIGN_IN_EVENT_TYPES,
+    type GatewayEventType,
+    type TelemetryEventDto,
+    type TelemetryIngestResultDto,
+} from '../dto';
 
 const GATEWAY_ID_KEY = 'telemetry.gateway_id';
 
 // One event is over its size limit, which is lower without sign-in.
 export class TelemetryEventTooLargeError extends Error {
     constructor(index: number, limitBytes: number, authenticated: boolean) {
-        super(`telemetry event ${index} is over ${limitBytes / 1024} KB` + (authenticated ? '; send fewer stack frames' : '; send fewer stack frames, or sign in'));
+        super(
+            `telemetry event ${index} is over ${limitBytes / 1024} KB` +
+                (authenticated
+                    ? '; send fewer stack frames'
+                    : '; send fewer stack frames, or sign in'),
+        );
     }
 }
 
 // GET /telemetry/export?since= names an event this outbox does not hold.
 export class TelemetryCursorNotFoundError extends Error {
     constructor() {
-        super('since is not an event in this outbox (it may have been sent and pruned); omit since for a full export');
+        super(
+            'since is not an event in this outbox (it may have been sent and pruned); omit since for a full export',
+        );
     }
 }
 
@@ -76,43 +90,52 @@ export class TelemetryService {
 
     // `authenticated`: whether the request carried a valid token. Without one, only the
     // pre-sign-in types are taken, and the whole batch is refused otherwise.
-    async ingest(events: TelemetryEventDto[], authenticated: boolean): Promise<TelemetryIngestResultDto> {
+    async ingest(
+        events: TelemetryEventDto[],
+        authenticated: boolean,
+    ): Promise<TelemetryIngestResultDto> {
         if (!authenticated) {
-            const needsSignIn = events.find((event) => !PRE_SIGN_IN_EVENT_TYPES.includes(event.type));
+            const needsSignIn = events.find(event => !PRE_SIGN_IN_EVENT_TYPES.includes(event.type));
             if (needsSignIn) throw new TelemetrySignInRequiredError(needsSignIn.type);
         }
         const limit = authenticated ? MAX_EVENT_BYTES : MAX_ANONYMOUS_EVENT_BYTES;
-        const tooLarge = events.findIndex((event) => Buffer.byteLength(JSON.stringify(event)) > limit);
+        const tooLarge = events.findIndex(
+            event => Buffer.byteLength(JSON.stringify(event)) > limit,
+        );
         if (tooLarge >= 0) throw new TelemetryEventTooLargeError(tooLarge, limit, authenticated);
         const gatewayId = await this.gatewayId();
         const receivedAt = new Date().toISOString();
         const result: TelemetryIngestResultDto = { accepted: [], duplicate: [], dropped: [] };
         // The outbox is over a cap, or the disk is short: what it refuses is dropped.
-        const kept = events.filter((event) => {
+        const kept = events.filter(event => {
             if (this.outbox.accepts(event.type, authenticated)) return true;
             result.dropped.push(event.event_id);
             return false;
         });
-        const rows = kept.map((event) => Object.assign(new TelemetryEventEntity(), {
-            event_id: event.event_id,
-            schema_version: event.schema_version,
-            type: event.type,
-            occurred_at: event.occurred_at,
-            received_at: receivedAt,
-            site_id: this.siteId(),
-            gateway_id: gatewayId,
-            device_id: event.device_id,
-            session_id: event.session_id,
-            capture_id: event.capture_id ?? null,
-            screening_id: event.screening_id ?? null,
-            authenticated,
-            payload: JSON.stringify(event.payload),
-            sent_at: null,
-        }));
+        const rows = kept.map(event =>
+            Object.assign(new TelemetryEventEntity(), {
+                event_id: event.event_id,
+                schema_version: event.schema_version,
+                type: event.type,
+                occurred_at: event.occurred_at,
+                received_at: receivedAt,
+                site_id: this.siteId(),
+                gateway_id: gatewayId,
+                device_id: event.device_id,
+                session_id: event.session_id,
+                capture_id: event.capture_id ?? null,
+                screening_id: event.screening_id ?? null,
+                authenticated,
+                payload: JSON.stringify(event.payload),
+                sent_at: null,
+            }),
+        );
 
         const { inserted, bytes } = await this.repository.insert(rows);
         this.outbox.inserted(inserted.filter(Boolean).length, bytes);
-        rows.forEach((row, i) => (inserted[i] ? result.accepted : result.duplicate).push(row.event_id));
+        rows.forEach((row, i) =>
+            (inserted[i] ? result.accepted : result.duplicate).push(row.event_id),
+        );
 
         // A full batch is waiting: send now instead of at the next minute. Not awaited,
         // so the phone's answer never waits on the internet.
@@ -177,16 +200,26 @@ export class TelemetryService {
             const page = await this.repository.findUnsent(EXPORT_PAGE, cursor);
             if (page.length === 0) return;
             // A quarantined row says why, so support knows central refused it.
-            yield page.map((row) => JSON.stringify(row.quarantine_reason
-                ? { ...toEnvelope(row), quarantine_reason: row.quarantine_reason }
-                : toEnvelope(row)) + '\n').join('');
+            yield page
+                .map(
+                    row =>
+                        JSON.stringify(
+                            row.quarantine_reason
+                                ? { ...toEnvelope(row), quarantine_reason: row.quarantine_reason }
+                                : toEnvelope(row),
+                        ) + '\n',
+                )
+                .join('');
             if (page.length < EXPORT_PAGE) return;
             cursor = page[page.length - 1].seq;
         }
     }
 
     exportFilename(now = new Date()): string {
-        const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+        const stamp = now
+            .toISOString()
+            .replace(/[-:]/g, '')
+            .replace(/\.\d{3}/, '');
         return `telemetry-${this.config.telemetry.site_id ?? 'no-site'}-${stamp}.ndjson`;
     }
 

@@ -1,3 +1,4 @@
+// SQL access for screening manifests and their capture membership. ScreeningService owns the rules.
 import { Inject, Service } from 'typedi';
 import { DataSource, In, IsNull, LessThan, MoreThan } from 'typeorm';
 import { DATABASE } from '../../../tokens';
@@ -25,19 +26,27 @@ const LIVE = { completed_at: IsNull(), released_at: IsNull() } as const;
 export class ScreeningRepository {
     constructor(@Inject(DATABASE) private readonly database: DataSource) {}
 
-    private get repo() { return this.database.getRepository(ScreeningEntity); }
+    private get repo() {
+        return this.database.getRepository(ScreeningEntity);
+    }
 
-    find(id: string): Promise<ScreeningEntity | null> { return this.repo.findOneBy({ id }); }
+    find(id: string): Promise<ScreeningEntity | null> {
+        return this.repo.findOneBy({ id });
+    }
 
     // The live (unreleased) screening that holds this order, if any.
-    findOrder(key: string): Promise<ScreeningEntity | null> { return this.repo.findOneBy({ order_key: key, released_at: IsNull() }); }
+    findOrder(key: string): Promise<ScreeningEntity | null> {
+        return this.repo.findOneBy({ order_key: key, released_at: IsNull() });
+    }
 
     // Screenings in one scope, completed ones included, plus those released after the
     // cutoff when one is given.
     listByScope(scope: string, releasedAfter?: string): Promise<ScreeningEntity[]> {
         return this.repo.findBy([
             { source_scope: scope, released_at: IsNull() },
-            ...(releasedAfter ? [{ source_scope: scope, released_at: MoreThan(releasedAfter) }] : []),
+            ...(releasedAfter
+                ? [{ source_scope: scope, released_at: MoreThan(releasedAfter) }]
+                : []),
         ]);
     }
 
@@ -46,7 +55,9 @@ export class ScreeningRepository {
         return this.repo.findBy([LIVE, { released_at: MoreThan(releasedAfter) }]);
     }
 
-    findIncomplete(): Promise<ScreeningEntity[]> { return this.repo.findBy(LIVE); }
+    findIncomplete(): Promise<ScreeningEntity[]> {
+        return this.repo.findBy(LIVE);
+    }
 
     // Live screenings with no activity since the cutoff.
     findIdleSince(cutoff: string): Promise<ScreeningEntity[]> {
@@ -57,7 +68,12 @@ export class ScreeningRepository {
     async findByOrderKeys(keys: string[]): Promise<ScreeningEntity[]> {
         const rows: ScreeningEntity[] = [];
         for (let i = 0; i < keys.length; i += CHUNK) {
-            rows.push(...await this.repo.findBy({ order_key: In(keys.slice(i, i + CHUNK)), released_at: IsNull() }));
+            rows.push(
+                ...(await this.repo.findBy({
+                    order_key: In(keys.slice(i, i + CHUNK)),
+                    released_at: IsNull(),
+                })),
+            );
         }
         return rows;
     }
@@ -65,7 +81,9 @@ export class ScreeningRepository {
     // The manifest, if any, that declares this client capture ID.
     async declaringScreening(clientCaptureId: string): Promise<string | null> {
         const [row] = await this.database.query(
-            'SELECT s.id FROM screening s, json_each(s.capture_ids) j WHERE j.value = ? LIMIT 1', [clientCaptureId]);
+            'SELECT s.id FROM screening s, json_each(s.capture_ids) j WHERE j.value = ? LIMIT 1',
+            [clientCaptureId],
+        );
         return row?.id ?? null;
     }
 
@@ -75,27 +93,51 @@ export class ScreeningRepository {
     // interleave with a concurrent registration and let two manifests claim one capture.
     // Returns false when nothing was inserted; the service decides what that means.
     async insertIfMembersUnclaimed(row: ScreeningEntity): Promise<boolean> {
-        await this.database.query(`INSERT OR IGNORE INTO screening
+        await this.database.query(
+            `INSERT OR IGNORE INTO screening
             (id, source_scope, order_key, accession_number, study_instance_uid, step_id, capture_ids, created_at, completed_at, last_activity_at)
             SELECT ?,?,?,?,?,?,?,?,NULL,? WHERE NOT EXISTS (
                 SELECT 1 FROM screening s, json_each(s.capture_ids) a, json_each(?) b WHERE a.value = b.value
             ) AND NOT EXISTS (SELECT 1 FROM capture c, json_each(?) b WHERE c.client_capture_id = b.value)`,
-            [row.id, row.source_scope, row.order_key, row.accession_number, row.study_instance_uid, row.step_id,
-                row.capture_ids, row.created_at, row.last_activity_at, row.capture_ids, row.capture_ids]);
+            [
+                row.id,
+                row.source_scope,
+                row.order_key,
+                row.accession_number,
+                row.study_instance_uid,
+                row.step_id,
+                row.capture_ids,
+                row.created_at,
+                row.last_activity_at,
+                row.capture_ids,
+                row.capture_ids,
+            ],
+        );
         const [result] = await this.database.query('SELECT changes() AS n');
         return result.n === 1;
     }
 
     async markCompleted(ids: string[], at: string): Promise<void> {
         for (let i = 0; i < ids.length; i += CHUNK) {
-            await this.repo.update({ id: In(ids.slice(i, i + CHUNK)), ...LIVE }, { completed_at: at });
+            await this.repo.update(
+                { id: In(ids.slice(i, i + CHUNK)), ...LIVE },
+                { completed_at: at },
+            );
         }
     }
 
     // Releases a live screening. One conditional UPDATE, so a release racing a completion
     // (or another release) changes at most one of them. Returns whether this call did it.
-    async markReleased(id: string, at: string, by: string, reason: ReleaseReason): Promise<boolean> {
-        const result = await this.repo.update({ id, ...LIVE }, { released_at: at, released_by: by, release_reason: reason });
+    async markReleased(
+        id: string,
+        at: string,
+        by: string,
+        reason: ReleaseReason,
+    ): Promise<boolean> {
+        const result = await this.repo.update(
+            { id, ...LIVE },
+            { released_at: at, released_by: by, release_reason: reason },
+        );
         return (result.affected ?? 0) === 1;
     }
 
@@ -103,10 +145,12 @@ export class ScreeningRepository {
     // or sending, re-checked in the same statement as the write, so a capture or retry
     // that lands after the caller's read keeps the screening.
     async markExpiredIfIdle(id: string, at: string, by: string, cutoff: string): Promise<boolean> {
-        await this.database.query(`UPDATE screening SET released_at = ?, released_by = ?, release_reason = 'EXPIRED'
+        await this.database.query(
+            `UPDATE screening SET released_at = ?, released_by = ?, release_reason = 'EXPIRED'
             WHERE id = ? AND completed_at IS NULL AND released_at IS NULL AND last_activity_at < ?
             AND NOT EXISTS (SELECT 1 FROM capture c WHERE c.screening_id = screening.id AND c.status IN ('PENDING', 'SENDING'))`,
-            [at, by, id, cutoff]);
+            [at, by, id, cutoff],
+        );
         const [result] = await this.database.query('SELECT changes() AS n');
         return result.n === 1;
     }
@@ -120,9 +164,13 @@ export class ScreeningRepository {
         const rows: ScreeningCaptureRow[] = [];
         for (let i = 0; i < screeningIds.length; i += CHUNK) {
             const chunk = screeningIds.slice(i, i + CHUNK);
-            rows.push(...await this.database.query(
-                `SELECT screening_id, client_capture_id, status, sent_at, id FROM capture
-                 WHERE screening_id IN (${chunk.map(() => '?').join(',')})`, chunk));
+            rows.push(
+                ...(await this.database.query(
+                    `SELECT screening_id, client_capture_id, status, sent_at, id FROM capture
+                 WHERE screening_id IN (${chunk.map(() => '?').join(',')})`,
+                    chunk,
+                )),
+            );
         }
         return rows;
     }

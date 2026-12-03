@@ -6,19 +6,52 @@ import { TelemetryAccess } from '../src/presentation/middlewares/telemetry-acces
 // by size.
 
 let enabled: boolean;
-const auth = { authenticate: jest.fn(async (header?: string) => header === 'Bearer OK' ? { id: 'u1' } : null) };
+const auth = {
+    authenticate: jest.fn(async (header?: string) =>
+        header === 'Bearer OK' ? { id: 'u1' } : null,
+    ),
+};
 let mono = 0;
 
 function access() {
-    return new TelemetryAccess({ get enabled() { return enabled; } } as never, auth as never);
+    return new TelemetryAccess(
+        {
+            get enabled() {
+                return enabled;
+            },
+        } as never,
+        auth as never,
+    );
 }
-async function call(middleware: TelemetryAccess, { ip = '10.0.0.5', token, body = { events: [] } }: { ip?: string; token?: string; body?: unknown } = {}) {
-    const req = { headers: token ? { authorization: `Bearer ${token}` } : {}, socket: { remoteAddress: ip }, body } as any;
+async function call(
+    middleware: TelemetryAccess,
+    {
+        ip = '10.0.0.5',
+        token,
+        body = { events: [] },
+    }: { ip?: string; token?: string; body?: unknown } = {},
+) {
+    const req = {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+        socket: { remoteAddress: ip },
+        body,
+    } as any;
     const headers: Record<string, string> = {};
     let ended: number | null = null;
-    const res = { setHeader: (k: string, v: string) => { headers[k.toLowerCase()] = v; }, status: (code: number) => ({ end: () => { ended = code; } }) } as any;
+    const res = {
+        setHeader: (k: string, v: string) => {
+            headers[k.toLowerCase()] = v;
+        },
+        status: (code: number) => ({
+            end: () => {
+                ended = code;
+            },
+        }),
+    } as any;
     let error: unknown = 'not called';
-    await middleware.use(req, res, (err?: unknown) => { error = err; });
+    await middleware.use(req, res, (err?: unknown) => {
+        error = err;
+    });
     return { req, headers, ended, error: error as HttpError | undefined | 'not called' };
 }
 
@@ -59,7 +92,8 @@ test('without a token: 30 a minute per client IP, then 429 with Retry-After', as
 // Rotating addresses (IPv6 privacy addresses, for one) get around a per-IP limit.
 test('without a token: 120 a minute for the whole gateway, whatever the addresses', async () => {
     const middleware = access();
-    for (let i = 0; i < 120; i++) expect((await call(middleware, { ip: `fd00::${i}` })).error).toBeUndefined();
+    for (let i = 0; i < 120; i++)
+        expect((await call(middleware, { ip: `fd00::${i}` })).error).toBeUndefined();
     const limited = await call(middleware, { ip: 'fd00::ffff' });
     expect((limited.error as HttpError).httpCode).toBe(429);
     expect((limited.error as HttpError).message).toMatch(/all phones/);

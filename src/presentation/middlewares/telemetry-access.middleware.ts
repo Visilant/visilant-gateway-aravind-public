@@ -2,7 +2,9 @@ import type { NextFunction, Request, Response } from 'express';
 import { ExpressMiddlewareInterface, HttpError } from 'routing-controllers';
 import { Service } from 'typedi';
 import {
-    ANONYMOUS_REQUESTS_PER_MINUTE, ANONYMOUS_REQUESTS_PER_MINUTE_ALL, MAX_ANONYMOUS_BODY_BYTES,
+    ANONYMOUS_REQUESTS_PER_MINUTE,
+    ANONYMOUS_REQUESTS_PER_MINUTE_ALL,
+    MAX_ANONYMOUS_BODY_BYTES,
 } from '../../application/dto';
 import { AuthService, TelemetryService } from '../../application/services';
 import { FixedWindowLimiter } from '../rate-limiter';
@@ -39,23 +41,43 @@ export class TelemetryAccess implements ExpressMiddlewareInterface {
             return;
         }
         if (Buffer.byteLength(JSON.stringify(req.body ?? null)) > MAX_ANONYMOUS_BODY_BYTES) {
-            next(new HttpError(413, `telemetry request without sign-in is over ${MAX_ANONYMOUS_BODY_BYTES / 1024} KB; send fewer events, or sign in`));
+            next(
+                new HttpError(
+                    413,
+                    `telemetry request without sign-in is over ${MAX_ANONYMOUS_BODY_BYTES / 1024} KB; send fewer events, or sign in`,
+                ),
+            );
             return;
         }
         const client = this.perClient.take(req.socket.remoteAddress ?? 'unknown');
         if (!client.allowed) {
-            this.refuse(res, next, client.retryAfterSeconds, `more than ${ANONYMOUS_REQUESTS_PER_MINUTE} telemetry requests a minute from this phone without sign-in; wait, or sign in`);
+            this.refuse(
+                res,
+                next,
+                client.retryAfterSeconds,
+                `more than ${ANONYMOUS_REQUESTS_PER_MINUTE} telemetry requests a minute from this phone without sign-in; wait, or sign in`,
+            );
             return;
         }
         const all = this.overall.take('all');
         if (!all.allowed) {
-            this.refuse(res, next, all.retryAfterSeconds, `more than ${ANONYMOUS_REQUESTS_PER_MINUTE_ALL} telemetry requests a minute from all phones without sign-in; wait, or sign in`);
+            this.refuse(
+                res,
+                next,
+                all.retryAfterSeconds,
+                `more than ${ANONYMOUS_REQUESTS_PER_MINUTE_ALL} telemetry requests a minute from all phones without sign-in; wait, or sign in`,
+            );
             return;
         }
         next();
     }
 
-    private refuse(res: Response, next: NextFunction, retryAfterSeconds: number, message: string): void {
+    private refuse(
+        res: Response,
+        next: NextFunction,
+        retryAfterSeconds: number,
+        message: string,
+    ): void {
         res.setHeader('Retry-After', String(retryAfterSeconds));
         next(new HttpError(429, message));
     }

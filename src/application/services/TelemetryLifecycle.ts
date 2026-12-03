@@ -40,10 +40,14 @@ export class TelemetryLifecycle {
                 // restart, not the gateway alone. Wall-clock based, so approximate.
                 host_restarted: now - os.uptime() * 1000 > lastSeen,
             });
-            this.logger.warn(`telemetry: the previous run ended without a clean shutdown; last heartbeat at ${last.occurred_at}`);
+            this.logger.warn(
+                `telemetry: the previous run ended without a clean shutdown; last heartbeat at ${last.occurred_at}`,
+            );
         }
         await this.telemetry.record('gateway.started', await this.status());
-        this.timer = setInterval(() => { void this.heartbeat(); }, HEARTBEAT_MS);
+        this.timer = setInterval(() => {
+            void this.heartbeat();
+        }, HEARTBEAT_MS);
         this.timer.unref();
     }
 
@@ -51,7 +55,9 @@ export class TelemetryLifecycle {
         try {
             await this.telemetry.record('gateway.heartbeat', await this.status());
         } catch (err) {
-            this.logger.error(`telemetry heartbeat could not be written; the gateway keeps running and tries again in a minute: ${err instanceof Error ? err.message : String(err)}`);
+            this.logger.error(
+                `telemetry heartbeat could not be written; the gateway keeps running and tries again in a minute: ${err instanceof Error ? err.message : String(err)}`,
+            );
         }
     }
 
@@ -63,9 +69,13 @@ export class TelemetryLifecycle {
     // Before the database closes. `reason` says what asked for the stop.
     async stop(reason = 'unknown'): Promise<void> {
         this.stopTimer();
-        await this.telemetry.record('gateway.stopped', { ...await this.status(), reason }).catch((err: unknown) => {
-            this.logger.error(`telemetry: gateway.stopped could not be written, so the next start reports an unclean shutdown: ${err instanceof Error ? err.message : String(err)}`);
-        });
+        await this.telemetry
+            .record('gateway.stopped', { ...(await this.status()), reason })
+            .catch((err: unknown) => {
+                this.logger.error(
+                    `telemetry: gateway.stopped could not be written, so the next start reports an unclean shutdown: ${err instanceof Error ? err.message : String(err)}`,
+                );
+            });
     }
 
     private async status(): Promise<Record<string, unknown>> {

@@ -1,0 +1,6 @@
+# Generated output and lockfiles. Prettier formats source code only.
+build/
+dist/
+coverage/
+migrations/
+package-lock.json

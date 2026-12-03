@@ -1,3 +1,4 @@
+// C-STORE of one finished .dcm file to PACS with storescu. Called by SyncWorker.
 import { Inject, Service } from 'typedi';
 import type { DicomNodeConfig } from '../../config';
 import { LOGGER } from '../../tokens';
@@ -18,9 +19,18 @@ export class DicomStoreClient extends DicomClient {
         // pixel data and fails.
         await this.run(
             BIN.storescu,
-            [node.host, String(node.port), '-aec', node.called_ae, '-aet', node.calling_ae, '-xy', dicomPath],
+            [
+                node.host,
+                String(node.port),
+                '-aec',
+                node.called_ae,
+                '-aet',
+                node.calling_ae,
+                '-xy',
+                dicomPath,
+            ],
             'C-STORE',
-            NETWORK_TIMEOUT_MS
+            NETWORK_TIMEOUT_MS,
         );
     }
 }

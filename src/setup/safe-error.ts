@@ -17,6 +17,7 @@ export function safeErrorDetail(error: unknown): string {
 
 // The operator-facing sentence for a setup failure that is already safe to show.
 export function safeErrorMessage(error: unknown): string | undefined {
-    if (!(error instanceof Error) || 'code' in error || error instanceof TypeError) return undefined;
+    if (!(error instanceof Error) || 'code' in error || error instanceof TypeError)
+        return undefined;
     return error.message;
 }

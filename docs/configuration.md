@@ -29,6 +29,7 @@ and use `"scheduled_station_ae": "VISILANT"`. See [development.md](development.m
 | `mwl` | Required DICOM worklist connection. |
 | `store` | Required DICOM archive connection. |
 | `telemetry` | Optional; off when absent. See [Telemetry](#telemetry). |
+| `https` | Optional; serve HTTPS to the phones as well. Plain HTTP only when absent. See [HTTPS](#https). |
 
 Each DICOM connection requires `host`, positive integer `port`, `called_ae` (the remote
 AE), and `calling_ae` (this gateway). AE titles are limited to 16 characters.
@@ -44,6 +45,32 @@ unfiltered-worklist warning at start-up. How to choose: [worklist.md](worklist.m
 In `config.json`, `requested_procedure_id` and `scheduled_station_ae` are at most 16
 characters. `requested_procedure_id` and `modality` must not be empty strings: an empty
 string stops the gateway from starting. Omit the key instead.
+
+## HTTPS
+
+When `https` is present, the gateway also serves the same API over HTTPS on `https.port`.
+Plain HTTP stays on `listen_port`, so phones can move over one at a time.
+
+| Key | Default / purpose |
+| --- | --- |
+| `https.port` | `8443`; 1 to 65535. Cannot be `listen_port` or 8081. |
+| `https.cert_path` | Required; the gateway certificate (`gateway.pem`). |
+| `https.key_path` | Required; the gateway private key (`gateway.key`). |
+
+```json
+"https": {
+  "port": 8443,
+  "cert_path": "C:\\ProgramData\\Visilant\\tls\\gateway.pem",
+  "key_path": "C:\\ProgramData\\Visilant\\tls\\gateway.key"
+}
+```
+
+- The setup wizard sets both paths to the `tls` folder in the data folder. Installing the
+  files: [windows-gateway.md](windows-gateway.md#https-certificate).
+- The gateway reads both files at start-up. If a file is missing, or the key does not belong
+  to the certificate, the gateway does not start, and the log names the file.
+- The app accepts only a certificate issued by Visilant for the name `gateway.visilant`. The
+  IP address is not checked, so the gateway can change its IP without a new certificate.
 
 ## Telemetry
 

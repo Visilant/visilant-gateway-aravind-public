@@ -12,15 +12,17 @@ export function jpegWithOrientation(orientation: number | undefined, little = tr
     const parts: Buffer[] = [Buffer.from([0xff, 0xd8])];
     if (orientation !== undefined) {
         const tiff = Buffer.alloc(8 + 2 + 12 + 4);
-        const u16 = (value: number, at: number) => (little ? tiff.writeUInt16LE(value, at) : tiff.writeUInt16BE(value, at));
-        const u32 = (value: number, at: number) => (little ? tiff.writeUInt32LE(value, at) : tiff.writeUInt32BE(value, at));
+        const u16 = (value: number, at: number) =>
+            little ? tiff.writeUInt16LE(value, at) : tiff.writeUInt16BE(value, at);
+        const u32 = (value: number, at: number) =>
+            little ? tiff.writeUInt32LE(value, at) : tiff.writeUInt32BE(value, at);
         tiff.write(little ? 'II' : 'MM', 0, 'latin1');
         u16(42, 2);
         u32(8, 4);
         u16(1, 8);
         u16(0x0112, 10); // Orientation
-        u16(3, 12);      // SHORT
-        u32(1, 14);      // count
+        u16(3, 12); // SHORT
+        u32(1, 14); // count
         u16(orientation, 18);
         parts.push(segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff])));
     }

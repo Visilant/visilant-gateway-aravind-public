@@ -1,3 +1,5 @@
+// Capture upload (multipart image + JSON), list, get, retry and manual sync routes. Logic lives in
+// CaptureService; SyncWorker sends the stored DICOM file to PACS later.
 import { performance } from 'perf_hooks';
 import { diagnosticContext, diagnostics, diagnosticSpan } from '../../infrastructure/diagnostics';
 import { promises as fs } from 'fs';
@@ -43,12 +45,23 @@ export class CaptureController {
     ): Promise<CaptureCreatedDto> {
         try {
             const startedMs = diagnosticContext.getStore()?.started_ms;
-            diagnostics.event('capture.before_controller', { bytes: file.size }, startedMs !== undefined ? performance.now() - startedMs : undefined);
+            diagnostics.event(
+                'capture.before_controller',
+                { bytes: file.size },
+                startedMs !== undefined ? performance.now() - startedMs : undefined,
+            );
             // Multipart carries worklist_entry as a JSON string, so it is parsed and
             // validated here rather than by routing-controllers.
-            const input = await diagnosticSpan('capture.validate', async () => parseMultipartDto(CreateCaptureDto, body, ['worklist_entry', 'ai_assessment']));
+            const input = await diagnosticSpan('capture.validate', async () =>
+                parseMultipartDto(CreateCaptureDto, body, ['worklist_entry', 'ai_assessment']),
+            );
 
-            return await this.captureService.create(input, file.path, user.id, idempotencyKey ?? null);
+            return await this.captureService.create(
+                input,
+                file.path,
+                user.id,
+                idempotencyKey ?? null,
+            );
         } catch (err) {
             // Anything that fails before the service takes ownership leaves the upload
             // behind, and it is a photograph of a patient.

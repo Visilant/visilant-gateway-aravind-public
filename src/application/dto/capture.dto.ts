@@ -1,23 +1,40 @@
 import { Type } from 'class-transformer';
-import { IsDefined, IsIn, IsOptional, IsString, Matches, MaxLength, ValidateNested, Validate, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments } from 'class-validator';
+import {
+    IsDefined,
+    IsIn,
+    IsOptional,
+    IsString,
+    Matches,
+    MaxLength,
+    ValidateNested,
+    Validate,
+    ValidatorConstraint,
+    ValidatorConstraintInterface,
+    ValidationArguments,
+} from 'class-validator';
 import { isAiAssessment, type AiAssessment } from '../../domain/assessment';
 import { CaptureStatus } from '../../infrastructure/database';
 import type { CaptureTags } from '../../infrastructure/dicom';
 import { WorklistEntryDto } from './worklist.dto';
 
 const LATERALITIES = ['L', 'R'] as const;
-export type Laterality = typeof LATERALITIES[number];
+export type Laterality = (typeof LATERALITIES)[number];
 
 // The light the photograph was taken under — the app's EyeFilter.
 export const LIGHT_MODES = ['WHITE', 'BLUE', 'SLIT'] as const;
-export type LightMode = typeof LIGHT_MODES[number];
+export type LightMode = (typeof LIGHT_MODES)[number];
 
 @ValidatorConstraint({ name: 'whiteAssessment', async: false })
 class WhiteAssessment implements ValidatorConstraintInterface {
     validate(value: unknown, args: ValidationArguments): boolean {
-        return value === undefined || ((args.object as CreateCaptureDto).light === 'WHITE' && isAiAssessment(value));
+        return (
+            value === undefined ||
+            ((args.object as CreateCaptureDto).light === 'WHITE' && isAiAssessment(value))
+        );
     }
-    defaultMessage(): string { return 'ai_assessment requires WHITE light and a valid assessment'; }
+    defaultMessage(): string {
+        return 'ai_assessment requires WHITE light and a valid assessment';
+    }
 }
 // What the app posts alongside the JPEG.
 //
@@ -27,7 +44,9 @@ class WhiteAssessment implements ValidatorConstraintInterface {
 // find nothing to build the object from.
 export class CreateCaptureDto {
     // Registered screening this capture belongs to; same format as RegisterScreeningDto.id.
-    @IsOptional() @IsString() @Matches(/^[A-Za-z0-9-]{1,128}$/)
+    @IsOptional()
+    @IsString()
+    @Matches(/^[A-Za-z0-9-]{1,128}$/)
     screening_id?: string;
 
     @Validate(WhiteAssessment)
@@ -82,11 +101,22 @@ export class CaptureListQueryDto {
 }
 
 export interface CaptureRowDto {
-    id: string; client_capture_id: string | null; status: CaptureStatus;
-    study_instance_uid: string; series_instance_uid: string; sop_instance_uid: string;
-    accession_number: string; attempts: number; next_attempt_at: string | null;
-    last_error: string | null; created_by: string | null; created_at: string; sent_at: string | null;
-    diagnostic_run_id: string | null; diagnostic_operation_id: string | null; enqueued_at: string | null;
+    id: string;
+    client_capture_id: string | null;
+    status: CaptureStatus;
+    study_instance_uid: string;
+    series_instance_uid: string;
+    sop_instance_uid: string;
+    accession_number: string;
+    attempts: number;
+    next_attempt_at: string | null;
+    last_error: string | null;
+    created_by: string | null;
+    created_at: string;
+    sent_at: string | null;
+    diagnostic_run_id: string | null;
+    diagnostic_operation_id: string | null;
+    enqueued_at: string | null;
     file_present: boolean;
 }
 export type CaptureTagsDto = CaptureTags;

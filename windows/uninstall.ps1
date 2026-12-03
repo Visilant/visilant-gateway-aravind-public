@@ -58,7 +58,8 @@ foreach ($entry in $task) {
         throw 'The gateway startup task has an unexpected action. Ask IT to inspect it before removal.'
     }
 }
-$rules = @(Get-NetFirewallRule | Where-Object { $_.DisplayName -eq $taskName })
+# The HTTP rule, and the HTTPS rule when the gateway had an https block.
+$rules = @(Get-NetFirewallRule | Where-Object { $_.DisplayName -eq $taskName -or $_.DisplayName -eq ($taskName + ' HTTPS') })
 foreach ($rule in $rules) {
     if (($rule | Get-NetFirewallApplicationFilter).Program -ne $program) {
         throw 'The named firewall rule belongs to a different program. Ask IT to inspect it.'
@@ -70,7 +71,7 @@ if (Test-Path -LiteralPath $shortcut) {
     }
 }
 Write-Host ('Application to remove: ' + $target)
-Write-Host ('Startup task and firewall rule: ' + $taskName)
+Write-Host ('Startup task and firewall rules: ' + $taskName + ' (and ' + $taskName + ' HTTPS, if present)')
 Write-Host ('Shortcut: ' + $shortcut)
 if ($PurgeData) {
     Write-Host ('PERMANENTLY DELETE settings, accounts, logs and all queued photographs: ' + $data)

@@ -1,6 +1,8 @@
 # Gateway HTTP API
 
-The local app talks to the gateway over HTTP. All endpoints except `/health`, `/signin`,
+The local app talks to the gateway over HTTP on `listen_port`, and over HTTPS on
+`https.port` when an `https` block is configured ([configuration.md](configuration.md#https)).
+All endpoints except `/health`, `/signin`,
 `/refresh`, `POST /telemetry/events` (token optional, see [Telemetry](#telemetry)) and the
 static operator page `/ui` require `Authorization: Bearer <token>`.
 `/setup-progress` is used only by the setup wizard on the same computer and takes a

@@ -1,3 +1,5 @@
+// JPEG to DICOM conversion with DCMTK img2dcm. Runs at capture time (CaptureService), so the finished
+// .dcm file holds the PHI and SyncWorker only sends it.
 import { diagnostics, profile } from '../diagnostics';
 import { isAiAssessment, type AiAssessment } from '../../domain/assessment';
 import { promises as fs } from 'fs';
@@ -19,22 +21,22 @@ export interface DicomImageTags {
     captureLight?: 'WHITE' | 'SLIT' | 'BLUE';
     patientName?: string;
     patientId?: string;
-    patientBirthDate?: string;   // DA: YYYYMMDD
-    patientSex?: string;         // M | F | O
+    patientBirthDate?: string; // DA: YYYYMMDD
+    patientSex?: string; // M | F | O
     studyInstanceUid: string;
     seriesInstanceUid: string;
     sopInstanceUid: string;
     accessionNumber?: string;
     studyId?: string;
-    studyDate?: string;          // DA
-    studyTime?: string;          // TM
+    studyDate?: string; // DA
+    studyTime?: string; // TM
     referringPhysician?: string;
     studyDescription?: string;
     seriesDescription?: string;
     seriesNumber: number;
     instanceNumber: number;
     laterality: 'L' | 'R';
-    pupilDilated?: string;       // YES | NO
+    pupilDilated?: string; // YES | NO
     illumination?: CodedConcept;
     lightPathFilter?: CodedConcept;
 }
@@ -43,7 +45,8 @@ export interface DicomImageTags {
 export class InvalidImageError extends Error {}
 
 // ImageMagick messages that mean its installation is broken, whatever the input.
-const IMAGEMAGICK_INSTALL_FAULT = /RegistryKeyLookupFailed|UnableToLoadModule|unable to load module|no (decode|encode) delegate/i;
+const IMAGEMAGICK_INSTALL_FAULT =
+    /RegistryKeyLookupFailed|UnableToLoadModule|unable to load module|no (decode|encode) delegate/i;
 
 // Turns a captured JPEG into an Ophthalmic Photography 8 Bit object on disk — the SOP
 // class the Aravind PACS expects (1.2.840.10008.5.1.4.1.1.77.1.5.1), Modality OP.
@@ -60,8 +63,13 @@ export class DicomBuilder extends DicomClient {
 
     @profile('dicom.build')
     async build(jpegPath: string, tags: DicomImageTags, outputPath: string): Promise<void> {
-        if (tags.aiAssessment !== undefined && (tags.captureLight !== 'WHITE' || !isAiAssessment(tags.aiAssessment))) {
-            throw new InvalidImageError('AI assessment requires WHITE light and a valid assessment');
+        if (
+            tags.aiAssessment !== undefined &&
+            (tags.captureLight !== 'WHITE' || !isAiAssessment(tags.aiAssessment))
+        ) {
+            throw new InvalidImageError(
+                'AI assessment requires WHITE light and a valid assessment',
+            );
         }
         const source = await this.ensureBaseline(jpegPath);
         let privateDirectory: string | undefined;
@@ -81,7 +89,7 @@ export class DicomBuilder extends DicomClient {
                 BIN.img2dcm,
                 ['-oph', ...templateArgs, source.path, outputPath, ...buildKeyArgs(tags)],
                 'img2dcm',
-                LOCAL_TIMEOUT_MS
+                LOCAL_TIMEOUT_MS,
             );
         } finally {
             if (privateDirectory) await fs.rm(privateDirectory, { recursive: true, force: true });
@@ -101,7 +109,10 @@ export class DicomBuilder extends DicomClient {
         const header = await readHead(jpegPath, 64 * 1024);
         const profile = readJpegProfile(header);
         const rotated = profile.orientation !== 1;
-        diagnostics.event('jpeg.profile', { baseline: profile.isBaseline, status: rotated ? 'rotated' : 'upright' });
+        diagnostics.event('jpeg.profile', {
+            baseline: profile.isBaseline,
+            status: rotated ? 'rotated' : 'upright',
+        });
 
         if (!profile.isJpeg) {
             throw new InvalidImageError('capture is not a JPEG image');
@@ -110,18 +121,31 @@ export class DicomBuilder extends DicomClient {
             return { path: jpegPath, temporary: false };
         }
 
-        this.logger.info(rotated
-            ? 'capture carries an EXIF rotation; re-encoding upright before conversion'
-            : 'capture is not baseline JPEG; re-encoding before conversion');
+        this.logger.info(
+            rotated
+                ? 'capture carries an EXIF rotation; re-encoding upright before conversion'
+                : 'capture is not baseline JPEG; re-encoding before conversion',
+        );
 
         const work = await fs.mkdtemp(path.join(os.tmpdir(), 'visilant-jpeg-'));
         const baseline = path.join(work, 'baseline.jpg');
         try {
             await this.run(
                 BIN.magick,
-                [jpegPath, '-auto-orient', '-interlace', 'none', '-sampling-factor', '2x1', '-strip', '-quality', '92', baseline],
+                [
+                    jpegPath,
+                    '-auto-orient',
+                    '-interlace',
+                    'none',
+                    '-sampling-factor',
+                    '2x1',
+                    '-strip',
+                    '-quality',
+                    '92',
+                    baseline,
+                ],
                 'JPEG normalise',
-                LOCAL_TIMEOUT_MS
+                LOCAL_TIMEOUT_MS,
             );
         } catch (err) {
             await fs.rm(work, { recursive: true, force: true });
@@ -133,7 +157,9 @@ export class DicomBuilder extends DicomClient {
             // coder is the same kind of fault: an installer build of ImageMagick copied
             // without its registry keys fails exactly like this on every capture.
             if (err instanceof Error && IMAGEMAGICK_INSTALL_FAULT.test(err.message)) {
-                throw new ToolMissingError(`ImageMagick on the gateway cannot convert images (${err.message}). Reinstall the Windows bundle built with the portable ImageMagick.`);
+                throw new ToolMissingError(
+                    `ImageMagick on the gateway cannot convert images (${err.message}). Reinstall the Windows bundle built with the portable ImageMagick.`,
+                );
             }
             throw new InvalidImageError('capture could not be read as a JPEG image');
         }
@@ -188,9 +214,12 @@ export function buildKeyArgs(tags: DicomImageTags): string[] {
     const coded = (sequence: string, concept: CodedConcept | undefined) => {
         if (!concept) return;
         args.push(
-            '-k', `${sequence}[0].CodeValue=${concept.value}`,
-            '-k', `${sequence}[0].CodingSchemeDesignator=${concept.scheme}`,
-            '-k', `${sequence}[0].CodeMeaning=${concept.meaning}`,
+            '-k',
+            `${sequence}[0].CodeValue=${concept.value}`,
+            '-k',
+            `${sequence}[0].CodingSchemeDesignator=${concept.scheme}`,
+            '-k',
+            `${sequence}[0].CodeMeaning=${concept.meaning}`,
         );
     };
 
@@ -207,7 +236,13 @@ export function buildKeyArgs(tags: DicomImageTags): string[] {
 // Explicit UT in the template preserves the JSON without a site dictionary.
 export const AI_PRIVATE_CREATOR = 'VISILANT_AI_1';
 export function assessmentXml(assessment: AiAssessment): string {
-    const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+    const escape = (text: string) =>
+        text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
     return `<?xml version="1.0" encoding="UTF-8"?>
 <data-set xfer="1.2.840.10008.1.2.1">
 <element tag="0011,0010" vr="LO" vm="1">${AI_PRIVATE_CREATOR}</element>

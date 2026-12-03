@@ -1,3 +1,5 @@
+// Sign-in, token refresh and bearer-token checks. Used by AuthController and by the
+// authorizationChecker in src/presentation/server.ts. Signing secrets come from SecretService.
 import { profile } from '../../infrastructure/diagnostics';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -11,6 +13,9 @@ import { SecretService } from './SecretService';
 
 const ACCESS_TTL = '4h';
 const REFRESH_TTL = '15d';
+// A real hash at the same cost as stored passwords (12, see src/cli/manage-users.ts), made once
+// on first use. A malformed literal makes bcrypt.compare return at once and leaks the timing.
+let dummyHash: Promise<string> | undefined;
 
 export interface TokenPayload {
     id: string;
@@ -41,7 +46,7 @@ export class AuthService {
 
         // Compare against a dummy hash when the user does not exist, so a missing
         // account and a wrong password take the same time to answer.
-        const hash = user?.password ?? '$2b$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidinv';
+        const hash = user?.password ?? (await (dummyHash ??= bcrypt.hash('no-such-account', 12)));
         const matches = await bcrypt.compare(password, hash);
 
         if (!user || !matches || !user.active) throw new InvalidCredentialsError();

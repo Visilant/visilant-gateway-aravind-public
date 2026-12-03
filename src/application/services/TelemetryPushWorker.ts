@@ -54,7 +54,9 @@ export class TelemetryPushWorker {
 
     start(): void {
         if (!this.configured || this.timer) return;
-        this.timer = setInterval(() => { void this.tick(); }, INTERVAL_MS);
+        this.timer = setInterval(() => {
+            void this.tick();
+        }, INTERVAL_MS);
         this.timer.unref();
         this.logger.info('telemetry push started, every 60s');
     }
@@ -73,8 +75,11 @@ export class TelemetryPushWorker {
         // One push at a time: a second caller shares the running one rather than sending
         // the same unsent rows in parallel.
         if (this.running) return this.running;
-        if (!this.configured || performance.now() < this.nextAttemptAt) return Promise.resolve({ sent: 0 });
-        this.running = this.drain().finally(() => { this.running = null; });
+        if (!this.configured || performance.now() < this.nextAttemptAt)
+            return Promise.resolve({ sent: 0 });
+        this.running = this.drain().finally(() => {
+            this.running = null;
+        });
         return this.running;
     }
 
@@ -89,7 +94,10 @@ export class TelemetryPushWorker {
                 sent += result.sent;
                 quarantined += result.quarantined;
                 if (result.sent + result.quarantined === 0) {
-                    throw new CentralPushError('none_confirmed', `central confirmed none of the ${batch.length} events sent`);
+                    throw new CentralPushError(
+                        'none_confirmed',
+                        `central confirmed none of the ${batch.length} events sent`,
+                    );
                 }
                 if (batch.length < PUSH_BATCH_SIZE) break;
             }
@@ -101,40 +109,73 @@ export class TelemetryPushWorker {
             this.nextAttemptAt = performance.now() + delay;
             this.logger.error(
                 `telemetry push failed: ${err instanceof CentralPushError ? err.message : 'unexpected error'}. ` +
-                `Rows stay in the outbox; retrying in ${Math.round(delay / 60_000)} min. ${advice(err)}`
+                    `Rows stay in the outbox; retrying in ${Math.round(delay / 60_000)} min. ${advice(err)}`,
             );
-            if (!(err instanceof CentralPushError)) this.logger.error(`telemetry push error detail: ${err instanceof Error ? err.message : String(err)}`);
+            if (!(err instanceof CentralPushError))
+                this.logger.error(
+                    `telemetry push error detail: ${err instanceof Error ? err.message : String(err)}`,
+                );
         }
         if (sent) this.logger.info(`telemetry: ${sent} event(s) confirmed by central`);
-        if (quarantined) this.logger.warn(`telemetry: ${quarantined} event(s) quarantined this run; they stay in the outbox and are listed in GET /telemetry/export`);
+        if (quarantined)
+            this.logger.warn(
+                `telemetry: ${quarantined} event(s) quarantined this run; they stay in the outbox and are listed in GET /telemetry/export`,
+            );
         return { sent };
     }
 
-    private async pushRows(rows: TelemetryEventEntity[]): Promise<{ sent: number; quarantined: number }> {
+    private async pushRows(
+        rows: TelemetryEventEntity[],
+    ): Promise<{ sent: number; quarantined: number }> {
         const { central_url, central_token } = this.config.telemetry;
         let returned: string[];
         try {
-            returned = await this.central.pushBatch(central_url as string, central_token as string, rows.map(toEnvelope));
+            returned = await this.central.pushBatch(
+                central_url as string,
+                central_token as string,
+                rows.map(toEnvelope),
+            );
         } catch (err) {
-            if (!(err instanceof CentralPushError) || err.status === null || !SPLIT_STATUSES.has(err.status)) throw err;
+            if (
+                !(err instanceof CentralPushError) ||
+                err.status === null ||
+                !SPLIT_STATUSES.has(err.status)
+            )
+                throw err;
             if (rows.length === 1) {
                 const reason = `central_${err.status}`;
-                await this.repository.quarantine([rows[0].event_id], reason, new Date().toISOString());
-                this.logger.warn(`telemetry: 1 event(s) quarantined (${reason}): central refused it on its own`);
+                await this.repository.quarantine(
+                    [rows[0].event_id],
+                    reason,
+                    new Date().toISOString(),
+                );
+                this.logger.warn(
+                    `telemetry: 1 event(s) quarantined (${reason}): central refused it on its own`,
+                );
                 return { sent: 0, quarantined: 1 };
             }
             const middle = Math.ceil(rows.length / 2);
             const first = await this.pushRows(rows.slice(0, middle));
             const second = await this.pushRows(rows.slice(middle));
-            return { sent: first.sent + second.sent, quarantined: first.quarantined + second.quarantined };
+            return {
+                sent: first.sent + second.sent,
+                quarantined: first.quarantined + second.quarantined,
+            };
         }
         const confirmed = new Set(returned);
         const now = new Date().toISOString();
-        const marked = await this.repository.markSentMeasured(rows.filter((row) => confirmed.has(row.event_id)).map((row) => row.event_id), now);
+        const marked = await this.repository.markSentMeasured(
+            rows.filter(row => confirmed.has(row.event_id)).map(row => row.event_id),
+            now,
+        );
         this.outbox.confirmed(marked);
         const sent = marked.count;
-        const left = rows.filter((row) => !confirmed.has(row.event_id)).map((row) => row.event_id);
-        const quarantined = await this.repository.recordUnconfirmed(left, MAX_UNCONFIRMED_ATTEMPTS, now);
+        const left = rows.filter(row => !confirmed.has(row.event_id)).map(row => row.event_id);
+        const quarantined = await this.repository.recordUnconfirmed(
+            left,
+            MAX_UNCONFIRMED_ATTEMPTS,
+            now,
+        );
         return { sent, quarantined };
     }
 }
@@ -142,8 +183,10 @@ export class TelemetryPushWorker {
 // What to check, by failure. The log is all anyone on site has.
 function advice(err: unknown): string {
     const status = err instanceof CentralPushError ? err.status : null;
-    if (status === 401 || status === 403) return 'Central does not accept telemetry.central_token for this gateway; check the token.';
-    if (status !== null && status >= 500) return 'Central is having a problem; nothing to change on this gateway.';
+    if (status === 401 || status === 403)
+        return 'Central does not accept telemetry.central_token for this gateway; check the token.';
+    if (status !== null && status >= 500)
+        return 'Central is having a problem; nothing to change on this gateway.';
     return 'Check telemetry.central_url, telemetry.central_token and the internet connection.';
 }
 

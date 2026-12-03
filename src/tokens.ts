@@ -1,3 +1,4 @@
+// DI tokens for values that bootstrap builds (see src/index.ts). Services inject them with @Inject(TOKEN).
 import type { DiagnosticRecorder } from './infrastructure/diagnostics';
 import { Token } from 'typedi';
 import type { DataSource } from 'typeorm';

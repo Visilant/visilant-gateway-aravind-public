@@ -1,3 +1,5 @@
+// Turns one uploaded photo plus its worklist entry into a stored DICOM file and a PENDING queue row.
+// SyncWorker sends the row to PACS later; ScreeningService tracks when the whole order is done.
 import { diagnosticContext, diagnostics, profile } from '../../infrastructure/diagnostics';
 import { promises as fs } from 'fs';
 import { Inject, Service } from 'typedi';
@@ -17,7 +19,13 @@ import {
 import type { Logger } from '../../infrastructure/logger';
 import { LocalDiskStorage } from '../../infrastructure/storage';
 import { CONFIG, LOGGER } from '../../tokens';
-import { CaptureCreatedDto, CaptureListQueryDto, CaptureRowDto, CreateCaptureDto, WorklistEntryDto } from '../dto';
+import {
+    CaptureCreatedDto,
+    CaptureListQueryDto,
+    CaptureRowDto,
+    CreateCaptureDto,
+    WorklistEntryDto,
+} from '../dto';
 import { LIGHT_MODES, Laterality, LightMode } from '../dto/capture.dto';
 import { ScreeningService } from './ScreeningService';
 import { SyncWorker } from './SyncWorker';
@@ -40,8 +48,11 @@ export class CaptureService {
     async list(query: CaptureListQueryDto): Promise<CaptureRowDto[]> {
         let rows = query.study_instance_uid
             ? await this.captureRepository.findByStudy(query.study_instance_uid, 100)
-            : query.status ? await this.captureRepository.findByStatus(query.status) : await this.captureRepository.findRecent();
-        if (query.status && query.study_instance_uid) rows = rows.filter(row => row.status === query.status);
+            : query.status
+              ? await this.captureRepository.findByStatus(query.status)
+              : await this.captureRepository.findRecent();
+        if (query.status && query.study_instance_uid)
+            rows = rows.filter(row => row.status === query.status);
         return Promise.all(rows.map(row => this.toRow(row)));
     }
 
@@ -54,31 +65,60 @@ export class CaptureService {
     // the patient is, never goes with it. Its event_id is derived from the capture, so a
     // retry writes the same event and the outbox keeps one. A failure never fails the
     // capture.
-    private async recordAssessment(capture: CaptureEntity, input: CreateCaptureDto, clientCaptureId: string | null): Promise<void> {
+    private async recordAssessment(
+        capture: CaptureEntity,
+        input: CreateCaptureDto,
+        clientCaptureId: string | null,
+    ): Promise<void> {
         if (!input.ai_assessment) return;
-        await this.telemetry.record('ai.assessed', {
-            gateway_capture_id: capture.id,
-            laterality: input.laterality,
-            light: input.light ?? null,
-            assessment: input.ai_assessment,
-        }, { capture_id: clientCaptureId ?? capture.id, screening_id: input.screening_id ?? null }, {
-            event_id: deterministicUuidV7(`ai.assessed:${capture.id}`, Date.parse(capture.created_at)),
-            occurred_at: capture.created_at,
-        }).catch((err: unknown) => {
-            this.logger.warn(`could not write ai.assessed telemetry for capture ${capture.id}; the capture is queued as normal: ` +
-                `${err instanceof Error ? err.message : String(err)}`);
-        });
+        await this.telemetry
+            .record(
+                'ai.assessed',
+                {
+                    gateway_capture_id: capture.id,
+                    laterality: input.laterality,
+                    light: input.light ?? null,
+                    assessment: input.ai_assessment,
+                },
+                {
+                    capture_id: clientCaptureId ?? capture.id,
+                    screening_id: input.screening_id ?? null,
+                },
+                {
+                    event_id: deterministicUuidV7(
+                        `ai.assessed:${capture.id}`,
+                        Date.parse(capture.created_at),
+                    ),
+                    occurred_at: capture.created_at,
+                },
+            )
+            .catch((err: unknown) => {
+                this.logger.warn(
+                    `could not write ai.assessed telemetry for capture ${capture.id}; the capture is queued as normal: ` +
+                        `${err instanceof Error ? err.message : String(err)}`,
+                );
+            });
     }
 
     private async toRow(row: CaptureEntity): Promise<CaptureRowDto> {
         return {
-            id: row.id, client_capture_id: row.client_capture_id, status: row.status,
-            study_instance_uid: row.study_instance_uid, series_instance_uid: row.series_instance_uid,
-            sop_instance_uid: row.sop_instance_uid, accession_number: row.accession_number,
-            attempts: row.attempts, next_attempt_at: row.next_attempt_at, last_error: row.last_error,
-            created_by: row.created_by, created_at: row.created_at, sent_at: row.sent_at,
-            diagnostic_run_id: row.diagnostic_run_id, diagnostic_operation_id: row.diagnostic_operation_id,
-            enqueued_at: row.enqueued_at, file_present: await this.storage.exists(row.dicom_path),
+            id: row.id,
+            client_capture_id: row.client_capture_id,
+            status: row.status,
+            study_instance_uid: row.study_instance_uid,
+            series_instance_uid: row.series_instance_uid,
+            sop_instance_uid: row.sop_instance_uid,
+            accession_number: row.accession_number,
+            attempts: row.attempts,
+            next_attempt_at: row.next_attempt_at,
+            last_error: row.last_error,
+            created_by: row.created_by,
+            created_at: row.created_at,
+            sent_at: row.sent_at,
+            diagnostic_run_id: row.diagnostic_run_id,
+            diagnostic_operation_id: row.diagnostic_operation_id,
+            enqueued_at: row.enqueued_at,
+            file_present: await this.storage.exists(row.dicom_path),
         };
     }
 
@@ -87,7 +127,9 @@ export class CaptureService {
     // not cost a photograph that has already been taken.
     @profile('capture.create')
     async create(
-        input: CreateCaptureDto, uploadPath: string, createdBy: string | null,
+        input: CreateCaptureDto,
+        uploadPath: string,
+        createdBy: string | null,
         clientCaptureId: string | null = null,
     ): Promise<CaptureCreatedDto> {
         if (clientCaptureId !== null) {
@@ -103,7 +145,11 @@ export class CaptureService {
         }
         // After the replay lookup: a retry of a capture already accepted gets its original
         // answer, never a 400 because something about the order has changed since.
-        await this.screenings.validateCapture(input.screening_id, clientCaptureId, input.worklist_entry);
+        await this.screenings.validateCapture(
+            input.screening_id,
+            clientCaptureId,
+            input.worklist_entry,
+        );
         const entry = input.worklist_entry;
         const id = uuidv4();
         const capturedAt = new Date();
@@ -113,7 +159,7 @@ export class CaptureService {
         // Derived, not random: every capture of that eye under that light joins it.
         const seriesUid = deriveUid(
             `series:${entry.study_instance_uid}:${input.laterality}:${input.light ?? 'NONE'}`,
-            this.config.study_uid_root
+            this.config.study_uid_root,
         );
         const sopUid = deriveUid(`instance:${clientCaptureId ?? id}`, this.config.study_uid_root);
         const objectKey = `${sanitize(entry.accession_number)}/${id}.dcm`;
@@ -129,7 +175,7 @@ export class CaptureService {
             await this.dicomBuilder.build(
                 uploadPath,
                 this.toTags(entry, input, seriesUid, sopUid, instanceNumber, capturedAt),
-                target
+                target,
             );
         } catch (err) {
             // Conversion can fail after producing a partial object. It has no row.
@@ -169,8 +215,13 @@ export class CaptureService {
             await this.storage.remove(objectKey).catch(() => undefined);
             // SQLite may report the SOP UID constraint first: that UID is also
             // deterministic for the client key. Never recover unrelated failures.
-            if (clientCaptureId !== null && err instanceof Error &&
-                /UNIQUE constraint failed: capture\.(client_capture_id|sop_instance_uid)/.test(err.message)) {
+            if (
+                clientCaptureId !== null &&
+                err instanceof Error &&
+                /UNIQUE constraint failed: capture\.(client_capture_id|sop_instance_uid)/.test(
+                    err.message,
+                )
+            ) {
                 const winner = await this.captureRepository.findByClientId(clientCaptureId);
                 if (winner) return this.toDto(winner);
             }
@@ -181,8 +232,10 @@ export class CaptureService {
         // Bookkeeping for the inactivity backstop. The capture is already durable, so a
         // failure here must not turn its upload into an error.
         await this.screenings.touch(capture.screening_id).catch((err: unknown) => {
-            this.logger.warn(`could not record activity for capture ${capture.id}; screening expiry may run early: ` +
-                `${err instanceof Error ? err.message : String(err)}`);
+            this.logger.warn(
+                `could not record activity for capture ${capture.id}; screening expiry may run early: ` +
+                    `${err instanceof Error ? err.message : String(err)}`,
+            );
         });
 
         await this.recordAssessment(capture, input, clientCaptureId);
@@ -196,7 +249,7 @@ export class CaptureService {
             void this.syncWorker.tick().catch((err: unknown) => {
                 this.logger.error(
                     `immediate send failed for capture ${capture.id}, leaving it queued: ` +
-                    `${err instanceof Error ? err.message : String(err)}`
+                        `${err instanceof Error ? err.message : String(err)}`,
                 );
             });
         }
@@ -263,7 +316,11 @@ export class CaptureService {
             pupilDilated: input.pupil_dilated,
             aiAssessment: input.ai_assessment,
             captureLight: input.light,
-            illumination: light ? (light === 'SLIT' ? SLIT_ILLUMINATION : DIFFUSE_ILLUMINATION) : undefined,
+            illumination: light
+                ? light === 'SLIT'
+                    ? SLIT_ILLUMINATION
+                    : DIFFUSE_ILLUMINATION
+                : undefined,
             lightPathFilter: light ? (light === 'BLUE' ? BLUE_FILTER : NO_FILTER) : undefined,
         };
     }

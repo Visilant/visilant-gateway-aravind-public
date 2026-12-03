@@ -16,6 +16,42 @@ function Get-GatewayListenPort {
     return $port
 }
 
+# The HTTPS port from config.json, or 0 when config.json has no "https" block.
+function Get-GatewayHttpsPort {
+    param([Parameter(Mandatory=$true)][string]$DataFolder)
+    $configFile = Join-Path $DataFolder 'config.json'
+    if (-not (Test-Path -LiteralPath $configFile)) { return 0 }
+    # Strict mode (run.ps1, install.ps1) makes reading a missing JSON property an error, so
+    # check that each property exists before reading it.
+    $https = $null
+    try {
+        $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+        if ($config.PSObject.Properties['https']) { $https = $config.https }
+    } catch { $https = $null }
+    if ($null -eq $https) { return 0 }
+    # The gateway's default when the block has no port.
+    $port = 8443
+    if ($https.PSObject.Properties['port'] -and $null -ne $https.port) { try { $port = [int]$https.port } catch { $port = 0 } }
+    if ($port -lt 1 -or $port -gt 65535 -or $port -eq 8081) {
+        throw 'The saved HTTPS port is invalid. Preserve the data folder and ask the administrator to check config.json.'
+    }
+    return $port
+}
+
+# Keeps the HTTPS rule on the HTTPS port, or removes it when HTTPS is off (Port 0).
+# Returns 'correct', 'created', 'replaced', 'removed' or 'absent'.
+function Sync-GatewayHttpsFirewallRule {
+    param(
+        [Parameter(Mandatory=$true)][string]$RuleName,
+        [Parameter(Mandatory=$true)][string]$Program,
+        [Parameter(Mandatory=$true)][int]$Port
+    )
+    if ($Port -ne 0) { return Set-GatewayFirewallRule -RuleName $RuleName -Program $Program -Port $Port }
+    if (@(Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue).Count -eq 0) { return 'absent' }
+    Remove-NetFirewallRule -DisplayName $RuleName
+    return 'removed'
+}
+
 # Returns 'correct', 'created' or 'replaced'.
 function Set-GatewayFirewallRule {
     param(

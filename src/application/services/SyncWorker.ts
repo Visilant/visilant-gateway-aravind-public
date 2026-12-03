@@ -1,4 +1,11 @@
-import { diagnosticContext, diagnostics, diagnosticSpan, profile } from '../../infrastructure/diagnostics';
+// Background loop that sends queued captures to PACS with a C-STORE (via DicomStoreClient) and
+// updates the row. Crash recovery for rows stuck in SENDING happens at boot in src/index.ts.
+import {
+    diagnosticContext,
+    diagnostics,
+    diagnosticSpan,
+    profile,
+} from '../../infrastructure/diagnostics';
 import { Inject, Service } from 'typedi';
 import type { GatewayConfig } from '../../config';
 import type { CaptureEntity } from '../../infrastructure/database';
@@ -37,7 +44,9 @@ export class SyncWorker {
         const intervalMs = this.config.sync_interval_seconds * 1000;
         this.timer = setInterval(() => {
             void this.tick().catch((err: unknown) => {
-                this.logger.error(`sync tick failed: ${err instanceof Error ? err.message : String(err)}`);
+                this.logger.error(
+                    `sync tick failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
             });
         }, intervalMs);
         // Do not hold the process open purely for the timer.
@@ -87,15 +96,41 @@ export class SyncWorker {
 
     private async drain(): Promise<{ sent: number; failed: number }> {
         if (diagnostics.enabled) {
-            try { diagnostics.event('queue.snapshot', await this.captureRepository.diagnosticSnapshot(new Date().toISOString())); }
-            catch { diagnostics.event('queue.snapshot', { error_code: 'sample_unavailable' }, undefined, 'error'); }
+            try {
+                diagnostics.event(
+                    'queue.snapshot',
+                    await this.captureRepository.diagnosticSnapshot(new Date().toISOString()),
+                );
+            } catch {
+                diagnostics.event(
+                    'queue.snapshot',
+                    { error_code: 'sample_unavailable' },
+                    undefined,
+                    'error',
+                );
+            }
         }
         const due = await this.captureRepository.claimDue(BATCH_SIZE, new Date().toISOString());
         let sent = 0;
         let failed = 0;
 
         for (const capture of due) {
-            if (await diagnosticContext.run({ run_id: capture.diagnostic_run_id, operation_id: capture.diagnostic_operation_id }, () => diagnosticSpan('delivery.attempt', () => this.send(capture), { attempt: capture.attempts + 1, queue_wait_ms: capture.enqueued_at ? Date.now() - Date.parse(capture.enqueued_at) : null }))) sent++;
+            if (
+                await diagnosticContext.run(
+                    {
+                        run_id: capture.diagnostic_run_id,
+                        operation_id: capture.diagnostic_operation_id,
+                    },
+                    () =>
+                        diagnosticSpan('delivery.attempt', () => this.send(capture), {
+                            attempt: capture.attempts + 1,
+                            queue_wait_ms: capture.enqueued_at
+                                ? Date.now() - Date.parse(capture.enqueued_at)
+                                : null,
+                        }),
+                )
+            )
+                sent++;
             else failed++;
         }
         return { sent, failed };
@@ -109,15 +144,22 @@ export class SyncWorker {
                     capture.id,
                     capture.attempts + 1,
                     'the DICOM file is missing from local storage',
-                    null
+                    null,
                 );
                 this.logger.error(`capture ${capture.id}: DICOM file missing, marked failed`);
                 return false;
             }
 
-            await this.storeClient.store(this.storage.absolutePath(capture.dicom_path), this.config.store);
+            await this.storeClient.store(
+                this.storage.absolutePath(capture.dicom_path),
+                this.config.store,
+            );
             await this.captureRepository.markSent(capture.id, new Date().toISOString());
-            diagnostics.event('capture.delivered', { elapsed_ms: capture.enqueued_at ? Date.now() - Date.parse(capture.enqueued_at) : null });
+            diagnostics.event('capture.delivered', {
+                elapsed_ms: capture.enqueued_at
+                    ? Date.now() - Date.parse(capture.enqueued_at)
+                    : null,
+            });
 
             // Only now, with the archive's acknowledgement in hand, is the local copy
             // redundant. Deleting any earlier would lose the photograph on a failure.
@@ -125,13 +167,15 @@ export class SyncWorker {
                 await this.storage.remove(capture.dicom_path).catch((err: unknown) => {
                     this.logger.error(
                         `capture ${capture.id} was stored but its local file could not be removed: ` +
-                        `${err instanceof Error ? err.message : String(err)}`
+                            `${err instanceof Error ? err.message : String(err)}`,
                     );
                 });
             } else {
                 // KEEP: this file stays; the oldest sent file beyond the window goes.
                 await this.retention.prune('incremental').catch((err: unknown) => {
-                    this.logger.error(`retention prune after capture ${capture.id} failed: ${err instanceof Error ? err.message : String(err)}`);
+                    this.logger.error(
+                        `retention prune after capture ${capture.id} failed: ${err instanceof Error ? err.message : String(err)}`,
+                    );
                 });
             }
 
@@ -140,20 +184,33 @@ export class SyncWorker {
         } catch (err) {
             const attempts = capture.attempts + 1;
             const message = err instanceof Error ? err.message : String(err);
-            const nextAttemptAt = attempts >= this.config.max_send_attempts
-                ? null
-                : new Date(Date.now() + backoffMs(attempts)).toISOString();
+            const nextAttemptAt =
+                attempts >= this.config.max_send_attempts
+                    ? null
+                    : new Date(Date.now() + backoffMs(attempts)).toISOString();
 
-            await this.captureRepository.markAttemptFailed(capture.id, attempts, message, nextAttemptAt);
-            diagnostics.event('capture.delivery_failed', { attempt: attempts, deferred: nextAttemptAt !== null }, undefined, 'error');
+            await this.captureRepository.markAttemptFailed(
+                capture.id,
+                attempts,
+                message,
+                nextAttemptAt,
+            );
+            diagnostics.event(
+                'capture.delivery_failed',
+                { attempt: attempts, deferred: nextAttemptAt !== null },
+                undefined,
+                'error',
+            );
 
             if (nextAttemptAt) {
-                this.logger.warn(`capture ${capture.id} attempt ${attempts} failed, retrying after ${nextAttemptAt}`);
+                this.logger.warn(
+                    `capture ${capture.id} attempt ${attempts} failed, retrying after ${nextAttemptAt}`,
+                );
             } else {
                 // Terminal, but recoverable by hand: a capture that has failed this many
                 // times needs a person to look, and POST /captures/:id/retry puts it back.
                 this.logger.error(
-                    `capture ${capture.id} failed after ${attempts} attempts and needs attention: ${message}`
+                    `capture ${capture.id} failed after ${attempts} attempts and needs attention: ${message}`,
                 );
             }
             return false;

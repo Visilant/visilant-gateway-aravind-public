@@ -2,8 +2,14 @@ import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 // Why a stuck screening was released. A fixed list, never free text: on this box a typed
 // reason would be the first place an operator writes a patient's name.
-export const RELEASE_REASONS = ['PHONE_LOST', 'CAPTURE_REJECTED', 'RESHOOT', 'OTHER', 'EXPIRED'] as const;
-export type ReleaseReason = typeof RELEASE_REASONS[number];
+export const RELEASE_REASONS = [
+    'PHONE_LOST',
+    'CAPTURE_REJECTED',
+    'RESHOOT',
+    'OTHER',
+    'EXPIRED',
+] as const;
+export type ReleaseReason = (typeof RELEASE_REASONS)[number];
 // EXPIRED is the inactivity backstop's own reason; an operator picks one of the others.
 export const OPERATOR_RELEASE_REASONS = RELEASE_REASONS.filter(reason => reason !== 'EXPIRED');
 

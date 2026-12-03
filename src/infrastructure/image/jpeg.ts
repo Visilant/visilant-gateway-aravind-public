@@ -52,7 +52,13 @@ export function readJpegProfile(buffer: Buffer): JpegProfile {
         if (marker === 0xda) break;
 
         // SOFn: 0xC0-0xCF excluding DHT (C4), JPG (C8) and DAC (CC).
-        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        if (
+            marker >= 0xc0 &&
+            marker <= 0xcf &&
+            marker !== 0xc4 &&
+            marker !== 0xc8 &&
+            marker !== 0xcc
+        ) {
             return { isJpeg: true, isBaseline: marker === SOF_BASELINE, orientation };
         }
 
@@ -60,7 +66,10 @@ export function readJpegProfile(buffer: Buffer): JpegProfile {
         const length = buffer.readUInt16BE(offset + 2);
         if (length < 2) break;
         if (marker === APP1) {
-            const segment = buffer.subarray(offset + 4, Math.min(buffer.length, offset + 2 + length));
+            const segment = buffer.subarray(
+                offset + 4,
+                Math.min(buffer.length, offset + 2 + length),
+            );
             orientation = readExifOrientation(segment) ?? orientation;
         }
         offset += 2 + length;
@@ -74,7 +83,10 @@ export function readJpegProfile(buffer: Buffer): JpegProfile {
 // Reads Orientation from IFD0 of an APP1 Exif segment. Undefined for anything that is
 // not EXIF (XMP also lives in APP1), is truncated, or holds an out-of-range value.
 function readExifOrientation(segment: Buffer): number | undefined {
-    if (segment.length < EXIF_HEADER.length + 8 || !segment.subarray(0, EXIF_HEADER.length).equals(EXIF_HEADER)) {
+    if (
+        segment.length < EXIF_HEADER.length + 8 ||
+        !segment.subarray(0, EXIF_HEADER.length).equals(EXIF_HEADER)
+    ) {
         return undefined;
     }
     const tiff = segment.subarray(EXIF_HEADER.length);

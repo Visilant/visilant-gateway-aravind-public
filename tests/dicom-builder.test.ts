@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { BIN } from '../src/infrastructure/dicom/dicom.constants';
-import { buildKeyArgs, DicomBuilder, InvalidImageError } from '../src/infrastructure/dicom/DicomBuilder';
+import {
+    buildKeyArgs,
+    DicomBuilder,
+    InvalidImageError,
+} from '../src/infrastructure/dicom/DicomBuilder';
 import { ToolMissingError } from '../src/infrastructure/dicom/DicomClient';
 import type { Logger } from '../src/infrastructure/logger';
 import { jpegWithOrientation } from './jpeg-fixtures';
@@ -57,7 +61,12 @@ describe('buildKeyArgs', () => {
     // Type 2 attributes with no value are left for img2dcm to write empty. Passing
     // "PatientBirthDate=" would be the same thing; inventing a value would not.
     it('omits unset values instead of inventing them', () => {
-        const k = keys({ ...TAGS, patientName: undefined, pupilDilated: undefined, illumination: undefined });
+        const k = keys({
+            ...TAGS,
+            patientName: undefined,
+            pupilDilated: undefined,
+            illumination: undefined,
+        });
         expect('PatientName' in k).toBe(false);
         expect('PatientBirthDate' in k).toBe(false);
         expect('PupilDilated' in k).toBe(false);
@@ -74,11 +83,22 @@ describe('DicomBuilder orientation', () => {
     async function binariesFor(orientation: number | undefined, fail?: Error): Promise<string[][]> {
         const jpeg = path.join(dir, `capture-${orientation}.jpg`);
         writeFileSync(jpeg, jpegWithOrientation(orientation));
-        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as Logger;
+        const logger = {
+            info: jest.fn(),
+            warn: jest.fn(),
+            error: jest.fn(),
+            debug: jest.fn(),
+        } as unknown as Logger;
         const builder = new DicomBuilder(logger);
         const calls: string[][] = [];
-        jest.spyOn(builder as unknown as { run: (bin: string, args: string[]) => Promise<string> }, 'run')
-            .mockImplementation(async (bin: string, args: string[]) => { calls.push([bin, ...args]); if (fail && bin === BIN.magick) throw fail; return ''; });
+        jest.spyOn(
+            builder as unknown as { run: (bin: string, args: string[]) => Promise<string> },
+            'run',
+        ).mockImplementation(async (bin: string, args: string[]) => {
+            calls.push([bin, ...args]);
+            if (fail && bin === BIN.magick) throw fail;
+            return '';
+        });
         await builder.build(jpeg, TAGS, path.join(dir, `out-${orientation}.dcm`));
         return calls;
     }
@@ -92,18 +112,23 @@ describe('DicomBuilder orientation', () => {
         expect(img2dcm).toContain(magick[magick.length - 1]);
     });
 
-    it.each([1, undefined])('passes an upright baseline capture (orientation %s) straight to img2dcm', async orientation => {
-        const calls = await binariesFor(orientation);
-        expect(calls.map(([bin]) => bin)).toEqual([BIN.img2dcm]);
-    });
+    it.each([1, undefined])(
+        'passes an upright baseline capture (orientation %s) straight to img2dcm',
+        async orientation => {
+            const calls = await binariesFor(orientation);
+            expect(calls.map(([bin]) => bin)).toEqual([BIN.img2dcm]);
+        },
+    );
 
     it('reports a missing ImageMagick as a gateway fault, not a bad image', async () => {
-        await expect(binariesFor(6, new ToolMissingError('DICOM JPEG normalise failed: magick not found'))).rejects.toBeInstanceOf(ToolMissingError);
+        await expect(
+            binariesFor(6, new ToolMissingError('DICOM JPEG normalise failed: magick not found')),
+        ).rejects.toBeInstanceOf(ToolMissingError);
     });
 
     it.each([
-        'magick.exe: RegistryKeyLookupFailed `CoderModulesPath\' @ error/module.c/GetMagickModulePath/680.',
-        'magick: no decode delegate for this image format `JPEG\'',
+        "magick.exe: RegistryKeyLookupFailed `CoderModulesPath' @ error/module.c/GetMagickModulePath/680.",
+        "magick: no decode delegate for this image format `JPEG'",
     ])('reports a broken ImageMagick install as a gateway fault: %s', async stderr => {
         const result = binariesFor(6, new Error(`DICOM JPEG normalise failed: ${stderr}`));
         await expect(result).rejects.toBeInstanceOf(ToolMissingError);
@@ -111,6 +136,8 @@ describe('DicomBuilder orientation', () => {
     });
 
     it('still rejects an image ImageMagick cannot read', async () => {
-        await expect(binariesFor(6, new Error('DICOM JPEG normalise failed: improper image header'))).rejects.toBeInstanceOf(InvalidImageError);
+        await expect(
+            binariesFor(6, new Error('DICOM JPEG normalise failed: improper image header')),
+        ).rejects.toBeInstanceOf(InvalidImageError);
     });
 });

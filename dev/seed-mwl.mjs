@@ -17,21 +17,51 @@ const PROCEDURE_ID = process.env.PROCEDURE_ID;
 const count = Number(process.argv[2] ?? 3);
 
 const PATIENTS = [
-    { name: 'RAMACHANDRAN^LAKSHMI', id: 'MRN100234', dob: '19580412', sex: 'F', procedure: 'Fundus Photography' },
-    { name: 'SUBRAMANIAN^ARJUN', id: 'MRN100587', dob: '19710903', sex: 'M', procedure: 'Anterior Segment Imaging' },
-    { name: 'DEVI^MEENAKSHI', id: 'MRN100991', dob: '19640127', sex: 'F', procedure: 'Diabetic Retinopathy Screening' },
-    { name: 'KRISHNAN^VIJAY', id: 'MRN101044', dob: '19830715', sex: 'M', procedure: 'Fundus Photography' },
-    { name: 'PILLAI^ANJALI', id: 'MRN101202', dob: '19920228', sex: 'F', procedure: 'Cataract Assessment' },
+    {
+        name: 'RAMACHANDRAN^LAKSHMI',
+        id: 'MRN100234',
+        dob: '19580412',
+        sex: 'F',
+        procedure: 'Fundus Photography',
+    },
+    {
+        name: 'SUBRAMANIAN^ARJUN',
+        id: 'MRN100587',
+        dob: '19710903',
+        sex: 'M',
+        procedure: 'Anterior Segment Imaging',
+    },
+    {
+        name: 'DEVI^MEENAKSHI',
+        id: 'MRN100991',
+        dob: '19640127',
+        sex: 'F',
+        procedure: 'Diabetic Retinopathy Screening',
+    },
+    {
+        name: 'KRISHNAN^VIJAY',
+        id: 'MRN101044',
+        dob: '19830715',
+        sex: 'M',
+        procedure: 'Fundus Photography',
+    },
+    {
+        name: 'PILLAI^ANJALI',
+        id: 'MRN101202',
+        dob: '19920228',
+        sex: 'F',
+        procedure: 'Cataract Assessment',
+    },
 ];
 
-const pad = (n) => String(n).padStart(2, '0');
+const pad = n => String(n).padStart(2, '0');
 const now = new Date();
 const today = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
 
 // Study Instance UID is assigned by the RIS here, which is the case the gateway must
 // honour: it uses the worklist's UID rather than minting one, or images land in a
 // different study from the ordered one.
-const uid = (i) => `1.2.826.0.1.3680043.10.1338.99.${today}.${100 + i}`;
+const uid = i => `1.2.826.0.1.3680043.10.1338.99.${today}.${100 + i}`;
 
 function item(i) {
     const p = PATIENTS[i % PATIENTS.length];
@@ -48,16 +78,18 @@ function item(i) {
         '00401001': { vr: 'SH', Value: [PROCEDURE_ID ?? `RP${today}${pad(i + 1)}`] },
         '00400100': {
             vr: 'SQ',
-            Value: [{
-                '00080060': { vr: 'CS', Value: ['OP'] },                       // Ophthalmic Photography
-                '00400001': { vr: 'AE', Value: ['VISILANT'] },                 // scheduled station AE
-                '00400002': { vr: 'DA', Value: [today] },
-                '00400003': { vr: 'TM', Value: [`${pad(9 + (i % 8))}3000`] },
-                '00400006': { vr: 'PN', Value: [{ Alphabetic: 'NATARAJAN^SURESH' }] },
-                '00400007': { vr: 'LO', Value: [p.procedure] },
-                '00400009': { vr: 'SH', Value: [`SPS${today}${pad(i + 1)}`] },
-                '00400020': { vr: 'CS', Value: ['SCHEDULED'] },
-            }],
+            Value: [
+                {
+                    '00080060': { vr: 'CS', Value: ['OP'] }, // Ophthalmic Photography
+                    '00400001': { vr: 'AE', Value: ['VISILANT'] }, // scheduled station AE
+                    '00400002': { vr: 'DA', Value: [today] },
+                    '00400003': { vr: 'TM', Value: [`${pad(9 + (i % 8))}3000`] },
+                    '00400006': { vr: 'PN', Value: [{ Alphabetic: 'NATARAJAN^SURESH' }] },
+                    '00400007': { vr: 'LO', Value: [p.procedure] },
+                    '00400009': { vr: 'SH', Value: [`SPS${today}${pad(i + 1)}`] },
+                    '00400020': { vr: 'CS', Value: ['SCHEDULED'] },
+                },
+            ],
         },
     };
 }

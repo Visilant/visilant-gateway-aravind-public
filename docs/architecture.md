@@ -5,7 +5,8 @@ behaviour and know where a change belongs.
 
 ## The big picture
 
-The gateway is one Node.js process. It has an HTTP server for the phone and a background
+The gateway is one Node.js process. It has an HTTP server for the phone (and an HTTPS one
+when a certificate is configured) and a background
 worker for the PACS. Both use the same SQLite database. All DICOM network work and file
 conversion is done by calling the DCMTK and ImageMagick command-line tools.
 

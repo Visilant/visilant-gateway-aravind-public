@@ -1,3 +1,4 @@
+// User lookup for sign-in. The CLI in src/cli/manage-users.ts creates users; there is no sign-up route.
 import { Inject, Service } from 'typedi';
 import { DataSource, Repository } from 'typeorm';
 import { DATABASE } from '../../../tokens';

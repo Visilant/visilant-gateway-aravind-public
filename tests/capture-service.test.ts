@@ -16,10 +16,19 @@ let repository: CaptureRepository;
 let root: string;
 let service: CaptureService;
 let storage: LocalDiskStorage;
-const config = { study_uid_root: '1.2.826.0.1.3680043.10.543', send_immediately: true } as GatewayConfig;
+const config = {
+    study_uid_root: '1.2.826.0.1.3680043.10.543',
+    send_immediately: true,
+} as GatewayConfig;
 const input = {
-    laterality: 'R', light: 'WHITE',
-    worklist_entry: { accession_number: 'ACC1', study_instance_uid: '1.2.3', patient_id: 'p', patient_name: 'P' },
+    laterality: 'R',
+    light: 'WHITE',
+    worklist_entry: {
+        accession_number: 'ACC1',
+        study_instance_uid: '1.2.3',
+        patient_id: 'p',
+        patient_name: 'P',
+    },
 } as CreateCaptureDto;
 const builder = { build: jest.fn() };
 const worker = { tick: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }) };
@@ -32,7 +41,7 @@ async function upload(name: string): Promise<string> {
     return target;
 }
 async function objects(): Promise<string[]> {
-    return (await fs.readdir(path.join(root, 'ACC1'))).filter((name) => name.endsWith('.dcm'));
+    return (await fs.readdir(path.join(root, 'ACC1'))).filter(name => name.endsWith('.dcm'));
 }
 
 beforeEach(async () => {
@@ -42,8 +51,22 @@ beforeEach(async () => {
     await database.runMigrations();
     repository = new CaptureRepository(database);
     storage = new LocalDiskStorage({ ...config, storage_root: root });
-    builder.build.mockImplementation(async (_upload, _tags, target) => { await fs.writeFile(target, 'DICOM'); });
-    service = new CaptureService(config, logger as never, repository, builder as never, storage, worker as never, { validateCapture: jest.fn().mockResolvedValue(undefined), touch: jest.fn().mockResolvedValue(undefined) } as never, telemetry as never);
+    builder.build.mockImplementation(async (_upload, _tags, target) => {
+        await fs.writeFile(target, 'DICOM');
+    });
+    service = new CaptureService(
+        config,
+        logger as never,
+        repository,
+        builder as never,
+        storage,
+        worker as never,
+        {
+            validateCapture: jest.fn().mockResolvedValue(undefined),
+            touch: jest.fn().mockResolvedValue(undefined),
+        } as never,
+        telemetry as never,
+    );
 });
 afterEach(async () => {
     await database.destroy();
@@ -67,14 +90,18 @@ it('recovers concurrent same-key inserts, keeping the winning row and only its o
     // rather than letting the second request take the early lookup shortcut.
     let arrived = 0;
     let release!: () => void;
-    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const barrier = new Promise<void>(resolve => {
+        release = resolve;
+    });
     builder.build.mockImplementation(async (_upload, _tags, target) => {
         await fs.writeFile(target, 'DICOM');
         if (++arrived === 2) release();
         await barrier;
     });
     const uploads = await Promise.all([upload('first'), upload('second')]);
-    const result = await Promise.all(uploads.map((file) => service.create(input, file, null, 'same-key')));
+    const result = await Promise.all(
+        uploads.map(file => service.create(input, file, null, 'same-key')),
+    );
     expect(result[0]).toEqual(result[1]);
     const rows = await repository.findRecent();
     expect(rows).toHaveLength(1);
@@ -117,7 +144,9 @@ it('cleans a partial conversion and its temporary upload on a build failure', as
 
 it('cleans an object but propagates an unrelated insert failure', async () => {
     jest.spyOn(repository, 'create').mockRejectedValue(new Error('disk full'));
-    await expect(service.create(input, await upload('first'), null, 'bad')).rejects.toThrow('disk full');
+    await expect(service.create(input, await upload('first'), null, 'bad')).rejects.toThrow(
+        'disk full',
+    );
     expect(await objects()).toEqual([]);
     expect(worker.tick).not.toHaveBeenCalled();
 });
@@ -125,12 +154,24 @@ it('cleans an object but propagates an unrelated insert failure', async () => {
 it('lists by study and status, computes file presence, and omits server file keys', async () => {
     const first = await service.create(input, await upload('first'), null);
     const second = await service.create(input, await upload('second'), null);
-    const other = await service.create({ ...input, worklist_entry: { ...input.worklist_entry, study_instance_uid: '1.2.4' } }, await upload('other'), null);
+    const other = await service.create(
+        { ...input, worklist_entry: { ...input.worklist_entry, study_instance_uid: '1.2.4' } },
+        await upload('other'),
+        null,
+    );
     await repository.markSent(first.id, new Date().toISOString());
     await storage.remove(`ACC1/${first.id}.dcm`);
-    expect((await service.list({ status: CaptureStatus.SENT })).map(row => row.id)).toEqual([first.id]);
-    expect((await service.list({ study_instance_uid: '1.2.3' })).map(row => row.id).sort()).toEqual([first.id, second.id].sort());
-    expect((await service.list({ study_instance_uid: '1.2.3', status: CaptureStatus.PENDING })).map(row => row.id)).toEqual([second.id]);
+    expect((await service.list({ status: CaptureStatus.SENT })).map(row => row.id)).toEqual([
+        first.id,
+    ]);
+    expect((await service.list({ study_instance_uid: '1.2.3' })).map(row => row.id).sort()).toEqual(
+        [first.id, second.id].sort(),
+    );
+    expect(
+        (await service.list({ study_instance_uid: '1.2.3', status: CaptureStatus.PENDING })).map(
+            row => row.id,
+        ),
+    ).toEqual([second.id]);
     expect(await service.get(first.id)).toMatchObject({ file_present: false });
     expect(await service.get(other.id)).toMatchObject({ file_present: true });
     for (const row of await service.list({})) expect(row).not.toHaveProperty('dicom_path');
@@ -138,8 +179,20 @@ it('lists by study and status, computes file presence, and omits server file key
 });
 
 it('a failed screening activity update does not fail a capture that is already stored', async () => {
-    const screenings = { validateCapture: jest.fn().mockResolvedValue(undefined), touch: jest.fn().mockRejectedValue(Error('SQLITE_BUSY')) };
-    service = new CaptureService(config, logger as never, repository, builder as never, storage, worker as never, screenings as never, telemetry as never);
+    const screenings = {
+        validateCapture: jest.fn().mockResolvedValue(undefined),
+        touch: jest.fn().mockRejectedValue(Error('SQLITE_BUSY')),
+    };
+    service = new CaptureService(
+        config,
+        logger as never,
+        repository,
+        builder as never,
+        storage,
+        worker as never,
+        screenings as never,
+        telemetry as never,
+    );
     const created = await service.create(input, await upload('busy'), null, 'client-busy');
     expect(await repository.findById(created.id)).not.toBeNull();
     expect(worker.tick).toHaveBeenCalled();
@@ -147,18 +200,36 @@ it('a failed screening activity update does not fail a capture that is already s
 });
 
 describe('ai.assessed telemetry', () => {
-    const assessment = { schemaVersion: 1 as const, status: 'unavailable' as const, reason: 'eye_not_detected' as const, modelRevision: 'models-v1', modelManifestSha256: 'a'.repeat(64), assessedAt: '2026-10-08T12:00:00.000Z' };
+    const assessment = {
+        schemaVersion: 1 as const,
+        status: 'unavailable' as const,
+        reason: 'eye_not_detected' as const,
+        modelRevision: 'models-v1',
+        modelManifestSha256: 'a'.repeat(64),
+        assessedAt: '2026-10-08T12:00:00.000Z',
+    };
 
     it('writes ai.assessed with the capture and screening ids and the assessment, once per capture', async () => {
         await database.query(`INSERT INTO screening (id, source_scope, order_key, accession_number, study_instance_uid, capture_ids, created_at, last_activity_at)
             VALUES ('screening-1', 'scope', 'order', 'ACC1', '1.2.3', '["client-ai"]', '2026-11-12T00:00:00.000Z', '2026-11-12T00:00:00.000Z')`);
-        const withAi = { ...input, screening_id: 'screening-1', ai_assessment: assessment } as CreateCaptureDto;
+        const withAi = {
+            ...input,
+            screening_id: 'screening-1',
+            ai_assessment: assessment,
+        } as CreateCaptureDto;
         const created = await service.create(withAi, await upload('ai'), null, 'client-ai');
         expect(telemetry.record).toHaveBeenCalledTimes(1);
-        expect(telemetry.record).toHaveBeenCalledWith('ai.assessed',
+        expect(telemetry.record).toHaveBeenCalledWith(
+            'ai.assessed',
             { gateway_capture_id: created.id, laterality: 'R', light: 'WHITE', assessment },
             { capture_id: 'client-ai', screening_id: 'screening-1' },
-            { event_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/), occurred_at: expect.any(String) });
+            {
+                event_id: expect.stringMatching(
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+                ),
+                occurred_at: expect.any(String),
+            },
+        );
         // Never the worklist entry: that is where the patient is.
         expect(JSON.stringify(telemetry.record.mock.calls)).not.toMatch(/ACC1|patient/);
         // A retry of the same capture writes it again under the same event_id, which the
@@ -169,8 +240,15 @@ describe('ai.assessed telemetry', () => {
     });
 
     it('uses the gateway capture id when the phone sent no idempotency key', async () => {
-        const created = await service.create({ ...input, ai_assessment: assessment } as CreateCaptureDto, await upload('no-key'), null);
-        expect(telemetry.record.mock.calls[0][2]).toEqual({ capture_id: created.id, screening_id: null });
+        const created = await service.create(
+            { ...input, ai_assessment: assessment } as CreateCaptureDto,
+            await upload('no-key'),
+            null,
+        );
+        expect(telemetry.record.mock.calls[0][2]).toEqual({
+            capture_id: created.id,
+            screening_id: null,
+        });
     });
 
     it('writes nothing for a capture without an assessment', async () => {
@@ -195,7 +273,12 @@ describe('ai.assessed telemetry', () => {
 
     it('a telemetry failure never fails the capture', async () => {
         telemetry.record.mockRejectedValueOnce(new Error('synthetic database error'));
-        const created = await service.create({ ...input, ai_assessment: assessment } as CreateCaptureDto, await upload('fails'), null, 'client-fails');
+        const created = await service.create(
+            { ...input, ai_assessment: assessment } as CreateCaptureDto,
+            await upload('fails'),
+            null,
+            'client-fails',
+        );
         expect(created.status).toBe(CaptureStatus.PENDING);
         expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/ai\.assessed/));
     });

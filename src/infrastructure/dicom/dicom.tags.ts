@@ -69,5 +69,7 @@ export function getPersonName(dataset: DicomJsonDataset, tag: string): string | 
 export function getSequence(dataset: DicomJsonDataset, tag: string): DicomJsonDataset[] {
     const value = dataset[tag]?.Value;
     if (!Array.isArray(value)) return [];
-    return value.filter((item): item is DicomJsonDataset => typeof item === 'object' && item !== null);
+    return value.filter(
+        (item): item is DicomJsonDataset => typeof item === 'object' && item !== null,
+    );
 }

@@ -1,3 +1,4 @@
+// Builds the GET /health report: database, queue counts, free disk space and a DICOM echo to MWL and store.
 import { diagnostics, profile } from '../../infrastructure/diagnostics';
 import { statfs } from 'fs/promises';
 import path from 'path';
@@ -46,10 +47,25 @@ export class HealthService {
             this.checkNode('store'),
         ]);
 
-        diagnostics.event('health.snapshot', { free_bytes: storage.free_bytes, ...(queue ? { pending: queue.PENDING, sending: queue.SENDING, sent: queue.SENT, failed: queue.FAILED } : {}) });
+        diagnostics.event('health.snapshot', {
+            free_bytes: storage.free_bytes,
+            ...(queue
+                ? {
+                      pending: queue.PENDING,
+                      sending: queue.SENDING,
+                      sent: queue.SENT,
+                      failed: queue.FAILED,
+                  }
+                : {}),
+        });
         const failed = queue?.FAILED ?? 0;
-        const healthy = database.reachable && queue !== null && mwl.reachable &&
-            store.reachable && storage.free_bytes !== null && failed === 0;
+        const healthy =
+            database.reachable &&
+            queue !== null &&
+            mwl.reachable &&
+            store.reachable &&
+            storage.free_bytes !== null &&
+            failed === 0;
 
         return {
             status: healthy ? 'ok' : 'degraded',

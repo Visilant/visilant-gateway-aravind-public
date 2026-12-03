@@ -1,3 +1,4 @@
+// Timer that runs ScreeningService.expire. Started from src/index.ts.
 import { Inject, Service } from 'typedi';
 import type { Logger } from '../../infrastructure/logger';
 import { LOGGER } from '../../tokens';
@@ -21,7 +22,9 @@ export class ScreeningExpiry {
     // Checks once now, so a box that was off for a week catches up at boot, then hourly.
     start(): void {
         void this.run();
-        this.timer = setInterval(() => { void this.run(); }, INTERVAL_MS);
+        this.timer = setInterval(() => {
+            void this.run();
+        }, INTERVAL_MS);
         this.timer.unref();
     }
 
@@ -36,7 +39,9 @@ export class ScreeningExpiry {
         try {
             await this.screenings.expire();
         } catch (err) {
-            this.logger.error(`screening expiry check failed, will retry in an hour: ${err instanceof Error ? err.message : String(err)}`);
+            this.logger.error(
+                `screening expiry check failed, will retry in an hour: ${err instanceof Error ? err.message : String(err)}`,
+            );
         } finally {
             this.running = false;
         }

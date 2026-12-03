@@ -1,3 +1,4 @@
+// POST /signin and /refresh. Logic lives in AuthService.
 import { Body, HttpCode, JsonController, Post, UnauthorizedError } from 'routing-controllers';
 import { Service } from 'typedi';
 import { AuthTokensDto, RefreshDto, SignInDto } from '../../application/dto';

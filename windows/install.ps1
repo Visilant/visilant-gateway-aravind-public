@@ -55,6 +55,13 @@ function Repair-GatewayFirewall {
         'created' { Write-Host ('Repaired: the firewall rule was missing. Created it for TCP port ' + $port + ' from the local subnet.') }
         'replaced' { Write-Host ('Repaired: the firewall rule had the wrong scope. Replaced it for TCP port ' + $port + ' from the local subnet.') }
     }
+    $httpsPort = Get-GatewayHttpsPort -DataFolder $data
+    switch (Sync-GatewayHttpsFirewallRule -RuleName ($taskName + ' HTTPS') -Program $gatewayProgram -Port $httpsPort) {
+        'correct' { Write-Host ('HTTPS firewall rule OK: TCP port ' + $httpsPort + ' from the local subnet.') }
+        'created' { Write-Host ('Created the HTTPS firewall rule for TCP port ' + $httpsPort + ' from the local subnet.') }
+        'replaced' { Write-Host ('Repaired: the HTTPS firewall rule had the wrong scope. Replaced it for TCP port ' + $httpsPort + ' from the local subnet.') }
+        'removed' { Write-Host 'Removed the HTTPS firewall rule: HTTPS is off in config.json.' }
+    }
 }
 function Open-GatewaySetup {
     Start-ScheduledTask -TaskName $taskName

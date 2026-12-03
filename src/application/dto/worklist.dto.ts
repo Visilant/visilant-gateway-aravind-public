@@ -10,30 +10,38 @@ import {
     ValidateNested,
 } from 'class-validator';
 
-const DICOM_DA = /^\d{8}$/;        // YYYYMMDD
+const DICOM_DA = /^\d{8}$/; // YYYYMMDD
 const DICOM_TM = /^\d{6}(\.\d+)?$/; // HHMMSS[.FFFFFF]
 
 export class ScheduledStepDto {
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     modality?: string;
 
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     station_ae?: string;
 
-    @IsOptional() @Matches(DICOM_DA, { message: 'start_date must be a DICOM DA value (YYYYMMDD)' })
+    @IsOptional()
+    @Matches(DICOM_DA, { message: 'start_date must be a DICOM DA value (YYYYMMDD)' })
     start_date?: string;
 
-    @IsOptional() @Matches(DICOM_TM, { message: 'start_time must be a DICOM TM value (HHMMSS)' })
+    @IsOptional()
+    @Matches(DICOM_TM, { message: 'start_time must be a DICOM TM value (HHMMSS)' })
     start_time?: string;
 
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     description?: string;
 
     // DICOM SH: at most 16 characters. Part of the screening order identity.
-    @IsOptional() @IsString() @MaxLength(16)
+    @IsOptional()
+    @IsString()
+    @MaxLength(16)
     step_id?: string;
 
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     performing_physician?: string;
 }
 
@@ -49,40 +57,55 @@ export class WorklistEntryDto {
     // Read-only fields the gateway adds to GET /worklist rows. Every installed phone sends
     // the row it received back with its captures, so they are accepted on input and
     // ignored: the gateway decides order identity from the manifest, never from these.
-    @IsOptional() @IsString() @MaxLength(64)
+    @IsOptional()
+    @IsString()
+    @MaxLength(64)
     source_scope?: string;
 
     @Allow()
     submission?: unknown;
 
-    @IsString() @IsNotEmpty() @MaxLength(16)
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(16)
     accession_number!: string;
 
     // Assigned by the RIS. The gateway mints one (from the accession) only when the RIS
     // sends none — an image under a different Study UID lands in a different study.
-    @IsString() @IsNotEmpty() @MaxLength(64)
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(64)
     study_instance_uid!: string;
 
-    @IsString() @IsNotEmpty() @MaxLength(64)
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(64)
     patient_id!: string;
 
     // Type 2 in DICOM: written empty rather than invented when the RIS has none.
-    @IsOptional() @IsString() @MaxLength(64)
+    @IsOptional()
+    @IsString()
+    @MaxLength(64)
     patient_name?: string;
 
-    @IsOptional() @Matches(DICOM_DA, { message: 'patient_birth_date must be a DICOM DA value (YYYYMMDD)' })
+    @IsOptional()
+    @Matches(DICOM_DA, { message: 'patient_birth_date must be a DICOM DA value (YYYYMMDD)' })
     patient_birth_date?: string;
 
-    @IsOptional() @IsIn(['M', 'F', 'O'])
+    @IsOptional()
+    @IsIn(['M', 'F', 'O'])
     patient_sex?: string;
 
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     referring_physician?: string;
 
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     requested_procedure_id?: string;
 
-    @IsOptional() @IsString()
+    @IsOptional()
+    @IsString()
     requested_procedure_description?: string;
 
     @IsOptional()
@@ -99,9 +122,13 @@ export class WorklistQueryDto {
     })
     date?: string;
 
-    @IsOptional() @IsString() @IsNotEmpty()
+    @IsOptional()
+    @IsString()
+    @IsNotEmpty()
     patient_id?: string;
 
-    @IsOptional() @IsString() @IsNotEmpty()
+    @IsOptional()
+    @IsString()
+    @IsNotEmpty()
     accession_number?: string;
 }

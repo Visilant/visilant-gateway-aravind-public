@@ -3,7 +3,12 @@ import type { GatewayConfig } from '../src/config';
 import { HealthService } from '../src/application/services/HealthService';
 import { HealthController } from '../src/presentation/controllers/health.controller';
 
-const config = { centre_code: 'VC1', storage_root: os.tmpdir(), mwl: {}, store: {} } as GatewayConfig;
+const config = {
+    centre_code: 'VC1',
+    storage_root: os.tmpdir(),
+    mwl: {},
+    store: {},
+} as GatewayConfig;
 const database = { query: jest.fn().mockResolvedValue([]) };
 const repository = { countByStatus: jest.fn() };
 const dicom = { echo: jest.fn().mockResolvedValue(undefined) };

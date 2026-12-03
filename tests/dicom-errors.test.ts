@@ -22,10 +22,14 @@ describe('describeFailure', () => {
 
     it('prefers the tool stderr when there is one', () => {
         const err = { code: 1, stderr: 'E: Association Rejected: called AE unknown' };
-        expect(describeFailure(err, 'echoscu', 5000)).toBe('E: Association Rejected: called AE unknown');
+        expect(describeFailure(err, 'echoscu', 5000)).toBe(
+            'E: Association Rejected: called AE unknown',
+        );
     });
 
     it('falls back to the exit code', () => {
-        expect(describeFailure({ code: 70, stderr: '' }, 'img2dcm', 20000)).toBe('exited with code 70');
+        expect(describeFailure({ code: 70, stderr: '' }, 'img2dcm', 20000)).toBe(
+            'exited with code 70',
+        );
     });
 });

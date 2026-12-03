@@ -24,7 +24,10 @@ export interface SpanRow {
 // Nearest-rank: the value at ceil(n·q), as the collector has always reported it.
 // An empty input has no quantile and yields NaN.
 export function quantile(values: number[], q: number): number {
-    return nearestRank([...values].sort((a, b) => a - b), q);
+    return nearestRank(
+        [...values].sort((a, b) => a - b),
+        q,
+    );
 }
 
 function nearestRank(sorted: number[], q: number): number {
@@ -39,7 +42,10 @@ export function operationKey(event: SummaryEvent): string {
     return `${event.source ?? 'gateway'}.${event.name}${model}${stage}.${event.outcome ?? 'ok'}`;
 }
 
-export function spanRows(events: SummaryEvent[], key: (event: SummaryEvent) => string = operationKey): SpanRow[] {
+export function spanRows(
+    events: SummaryEvent[],
+    key: (event: SummaryEvent) => string = operationKey,
+): SpanRow[] {
     const groups = new Map<string, number[]>();
     for (const event of events) {
         if (typeof event.duration_ms !== 'number' || !Number.isFinite(event.duration_ms)) continue;
@@ -69,11 +75,16 @@ export function spanRows(events: SummaryEvent[], key: (event: SummaryEvent) => s
 export function eventCounts(events: SummaryEvent[]): { name: string; count: number }[] {
     const counts = new Map<string, number>();
     for (const event of events) counts.set(event.name, (counts.get(event.name) ?? 0) + 1);
-    return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => ({ name, count }));
+    return [...counts]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, count]) => ({ name, count }));
 }
 
 // Operation ids the gateway queued, split by whether the archive acknowledged them.
-export function pendingDeliveries(events: SummaryEvent[]): { acknowledged: string[]; pending: string[] } {
+export function pendingDeliveries(events: SummaryEvent[]): {
+    acknowledged: string[];
+    pending: string[];
+} {
     const queued = new Set<string>();
     const delivered = new Set<string>();
     for (const event of events) {
@@ -82,13 +93,14 @@ export function pendingDeliveries(events: SummaryEvent[]): { acknowledged: strin
         if (event.name === 'capture.delivered') delivered.add(event.operation_id);
     }
     return {
-        acknowledged: [...queued].filter((id) => delivered.has(id)),
-        pending: [...queued].filter((id) => !delivered.has(id)),
+        acknowledged: [...queued].filter(id => delivered.has(id)),
+        pending: [...queued].filter(id => !delivered.has(id)),
     };
 }
 
 export function runsSeen(events: SummaryEvent[]): string[] {
     const ids = new Set<string>();
-    for (const event of events) if (typeof event.run_id === 'string' && event.run_id) ids.add(event.run_id);
+    for (const event of events)
+        if (typeof event.run_id === 'string' && event.run_id) ids.add(event.run_id);
     return [...ids];
 }

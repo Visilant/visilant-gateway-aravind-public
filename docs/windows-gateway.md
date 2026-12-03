@@ -82,8 +82,30 @@ port, restart the computer or run **Gateway.cmd** again before the phone test.
 Hospital IT must approve routing or additional firewall rules for a phone on another
 VLAN. Setup itself binds only to
 loopback on port 8081 and checks Host, Origin, Fetch Metadata and a per-launch request
-token. The phone continues to use the gateway's configured port and existing HTTP
-contract. This change does not add TLS or change existing operator authorization.
+token.
+
+When `config.json` has an `https` block, each gateway start also keeps a second rule,
+`Visilant InSight-Gateway HTTPS`, on the HTTPS port with the same scope. When the block is
+removed, the next start removes that rule.
+
+## HTTPS certificate
+
+Each gateway has its own certificate and private key, issued by Visilant. The app accepts
+only these certificates; ask your Visilant contact for the two files for this gateway.
+
+1. Copy them into `C:\ProgramData\Visilant\tls\`: `gateway.pem` (the certificate) and
+   `gateway.key` (the private key).
+2. Add the `https` block to `C:\ProgramData\Visilant\config.json`. See
+   [configuration.md](configuration.md#https).
+3. Restart the gateway. The log shows `gateway serving HTTPS on port 8443`.
+4. On the phone, set the gateway address to `https://<gateway IP>:8443`.
+
+> **Warning:** `gateway.key` is a secret. Do not email it, put it in Git or keep it on a
+> shared drive. Delete it from the computer you copied it from.
+
+- If the gateway does not start after step 3, read the log: it names the missing or wrong
+  file. Remove the `https` block to return to HTTP only.
+- Plain HTTP keeps working on the gateway port until every phone uses HTTPS.
 
 ## Resume, support and existing installations
 

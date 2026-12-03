@@ -1,3 +1,4 @@
+// GET /worklist. Logic lives in WorklistService (MWL query over DICOM, then screening filter).
 import { Authorized, Get, JsonController, QueryParams } from 'routing-controllers';
 import { Service } from 'typedi';
 import { WorklistEntryDto, WorklistQueryDto } from '../../application/dto';
