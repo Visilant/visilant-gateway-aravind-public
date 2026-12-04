@@ -9,7 +9,7 @@ import { X509Certificate } from 'crypto';
 import { CertificateRefusal } from './codes';
 
 export const VISILANT_ROOT_SHA256 =
-    'cedff0a25a6efcb305d7a28dc43def270bf872589173afe53e77f28e27fef1ef';
+    'ae827dae4341d22da7aa78e71ac963d898d3119a596cf92347767cfccb2bf173';
 
 // The bundled certificate tool carries the root inside itself (the bundler defines this).
 declare const __VISILANT_ROOT_PEM__: string | undefined;

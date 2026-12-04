@@ -368,18 +368,20 @@ var
 begin
   Result := InspectRefusal;
   if Inspected then Exit;
+  { Shown before unpacking node.exe, which takes several seconds, so the window does not look
+    stuck after Next. }
+  if not WizardSilent then
+  begin
+    StatusPage.SetText('Checking this computer...', 'This takes about 15 seconds.');
+    StatusPage.Show;
+    StatusTarget := 1;
+  end;
   UnpackTools;
   Extra := BuildArgs + ToolArgs;
   if CertFileSwitch <> '' then Extra := Extra + ' -CertFileGiven';
   if HasSwitch('/KEEPCERTIFICATE') then Extra := Extra + ' -KeepCertificate';
   if HasSwitch('/NOCERTIFICATE') then Extra := Extra + ' -NoCertificate';
   if WizardSilent then Extra := Extra + ' -Silent';
-  if not WizardSilent then
-  begin
-    StatusPage.SetText('Checking this computer...', '');
-    StatusPage.Show;
-    StatusTarget := 1;
-  end;
   try
     Code := RunStep(ExpandConstant('{tmp}'), 'Inspect', Extra, Lines);
   finally
@@ -449,10 +451,10 @@ begin
   Kind := NextField(Line, ' ');
   if (Code = 0) and ((Kind = 'OK') or (Kind = 'INSTALLED')) then
   begin
+    Installed := Kind = 'INSTALLED';
     CertSerial := NextField(Line, ' ');
     Kind := NextField(Line, ' ');  { the certificate's hash, not needed here }
     CertFileSha256 := Trim(Line);
-    Installed := Kind = 'INSTALLED';
     Result := '';
   end
   else if (Code = 1) and (Kind = 'ERROR') then
