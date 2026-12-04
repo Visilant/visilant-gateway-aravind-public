@@ -724,7 +724,11 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if PageID = RefusedPage.ID then Result := InspectRefusal = ''
+  { A silent install decides the certificate from the switches (SilentCertificate) and reports a
+    refusal from PrepareToInstall (exit code 7). Its pages would only stop it with exit code 1:
+    the certificate page has no file to check, and the refusal page has no way on. }
+  if WizardSilent and ((PageID = CertPage.ID) or (PageID = RefusedPage.ID)) then Result := True
+  else if PageID = RefusedPage.ID then Result := InspectRefusal = ''
   else if PageID = AlreadyPage.ID then Result := InspectMode <> 'Update';
 end;
 
