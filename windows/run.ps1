@@ -29,13 +29,17 @@ if (Test-Path -LiteralPath $firewallScript) {
             Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' HTTPS firewall rule ' + $httpsResult + ' for TCP port ' + $httpsPort + ' from the local subnet.') -ErrorAction SilentlyContinue
         }
     } catch {
-        Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' Firewall rule could not be checked: ' + $_.Exception.Message + ' Phones may be blocked. Run Gateway.cmd as administrator to repair it.') -ErrorAction SilentlyContinue
+        Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' Firewall rule could not be checked: ' + $_.Exception.Message + ' Phones may be blocked. Run the installer again to repair it.') -ErrorAction SilentlyContinue
     }
 }
 $env:GATEWAY_MANAGED_STARTUP = '1'
 $build = Get-Content (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
-$env:GATEWAY_BUILD_ID = $build.source_commit + ' / ' + $build.built_at
-if ($build.working_tree_dirty) { $env:GATEWAY_BUILD_ID += ' (modified)' }
+# An interrupted update can leave this run.ps1 beside an older manifest without build_id.
+if ($build.PSObject.Properties['build_id']) {
+    $env:GATEWAY_BUILD_ID = $build.build_id
+} else {
+    $env:GATEWAY_BUILD_ID = $build.source_commit + ' / ' + $build.built_at
+}
 # Resolve packaged tools explicitly; inherited per-user overrides must not select a
 # different executable when Task Scheduler runs as SYSTEM.
 foreach ($tool in @('echoscu','findscu','storescu','img2dcm','dcm2json','dcmdump','dcmodify')) {

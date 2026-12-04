@@ -114,6 +114,27 @@ test('HTTPS certificate files always come from the data folder, on a port of the
         cert_path: path.join(directory, 'tls', 'gateway.pem'),
         key_path: path.join(directory, 'tls', 'gateway.key'),
     });
+    // Any pair of files directly in the data folder's tls folder is kept (the installer names
+    // them after the certificate); anything else falls back to the default names.
+    const named = {
+        port: 8443,
+        cert_path: path.join(directory, 'tls', 'gateway-0123456789abcdef.pem'),
+        key_path: path.join(directory, 'tls', 'gateway-0123456789abcdef.key'),
+    };
+    expect(setupConfig({ ...config(), https: named }, directory).https).toEqual(named);
+    for (const outside of [
+        path.join(directory, 'tls', 'sub', 'gateway.pem'),
+        path.join(directory, 'gateway.pem'),
+        path.join(directory, 'tls', '..', 'config.json'),
+    ]) {
+        expect(
+            setupConfig({ ...config(), https: { ...named, cert_path: outside } }, directory).https,
+        ).toEqual({
+            port: 8443,
+            cert_path: path.join(directory, 'tls', 'gateway.pem'),
+            key_path: path.join(directory, 'tls', 'gateway.key'),
+        });
+    }
     expect(setupConfig(config(), directory).https).toBeUndefined();
     expect(() => setupConfig({ ...config(), https: { ...https, port: 8081 } }, directory)).toThrow(
         /HTTPS port/,

@@ -5,15 +5,15 @@ Problems seen at sites, what causes them, and how to fix them. Commands are for
 
 ## Where to look first
 
-| What | Where |
-|---|---|
-| Gateway log | `C:\ProgramData\Visilant\logs\gateway.log` |
-| Launcher log (start-up, crashes) | `C:\ProgramData\Visilant\logs\launcher.log` |
-| Installer runs | `C:\ProgramData\Visilant\logs\install-<date>.log` |
-| Config | `C:\ProgramData\Visilant\config.json` |
-| Installed program | `C:\Program Files\Visilant\InSight-Gateway` |
-| Health check | `http://127.0.0.1:8080/health` in a browser on the gateway computer |
-| Operator page | `http://127.0.0.1:8080/ui` |
+| What                             | Where                                                               |
+| -------------------------------- | ------------------------------------------------------------------- |
+| Gateway log                      | `C:\ProgramData\Visilant\logs\gateway.log`                          |
+| Launcher log (start-up, crashes) | `C:\ProgramData\Visilant\logs\launcher.log`                         |
+| Installer runs                   | `C:\ProgramData\Visilant\logs\install-<date>.log`                   |
+| Config                           | `C:\ProgramData\Visilant\config.json`                               |
+| Installed program                | `C:\Program Files\Visilant\InSight-Gateway`                         |
+| Health check                     | `http://127.0.0.1:8080/health` in a browser on the gateway computer |
+| Operator page                    | `http://127.0.0.1:8080/ui`                                          |
 
 For missing worklist orders, use **Diagnostics → Explain this worklist** in the operator
 page first. It distinguishes missing order numbers, missing patient IDs, conversion loss,
@@ -51,7 +51,7 @@ the config, the accounts and every photograph that has not reached the PACS yet.
 **Log line:**
 `DICOM JPEG normalise failed: magick.exe: RegistryKeyLookupFailed 'CoderModulesPath'`
 
-**Cause.** The ImageMagick in the bundle is a copy of an *installed* ImageMagick, not the
+**Cause.** The ImageMagick in the bundle is a copy of an _installed_ ImageMagick, not the
 portable build. An installed copy finds its JPEG module through Windows registry keys that
 its installer wrote. On the gateway computer those keys do not exist, so every conversion
 fails. `magick -version` still works, which is why the old setup check passed. Most phone
@@ -61,25 +61,25 @@ photos have an EXIF rotation and need conversion, so most uploads fail.
 For an older installation:
 
 1. Test:
-   ```powershell
-   $im="$env:ProgramFiles\Visilant\InSight-Gateway\runtime\imagemagick"; $env:MAGICK_CODER_MODULE_PATH="$im\modules\coders"; $env:MAGICK_FILTER_MODULE_PATH="$im\modules\filters"; $env:MAGICK_CONFIGURE_PATH=$im; & "$im\magick.exe" logo: "$env:TEMP\vtest.jpg"; & "$im\magick.exe" "$env:TEMP\vtest.jpg" -auto-orient "$env:TEMP\vtest2.jpg"; dir "$env:TEMP\vtest2.jpg"
-   ```
-   It must list `vtest2.jpg` with no red error.
+    ```powershell
+    $im="$env:ProgramFiles\Visilant\InSight-Gateway\runtime\imagemagick"; $env:MAGICK_CODER_MODULE_PATH="$im\modules\coders"; $env:MAGICK_FILTER_MODULE_PATH="$im\modules\filters"; $env:MAGICK_CONFIGURE_PATH=$im; & "$im\magick.exe" logo: "$env:TEMP\vtest.jpg"; & "$im\magick.exe" "$env:TEMP\vtest.jpg" -auto-orient "$env:TEMP\vtest2.jpg"; dir "$env:TEMP\vtest2.jpg"
+    ```
+    It must list `vtest2.jpg` with no red error.
 2. Open `run.ps1`:
-   ```powershell
-   notepad "$env:ProgramFiles\Visilant\InSight-Gateway\run.ps1"
-   ```
+    ```powershell
+    notepad "$env:ProgramFiles\Visilant\InSight-Gateway\run.ps1"
+    ```
 3. The end of the file must be exactly this. The three `MAGICK_..._PATH` lines go
    **after** the `MAGICK_BIN` line and **before** the line that starts `node.exe`.
    `exit $LASTEXITCODE` must be the last line, on its own:
-   ```powershell
-   $env:MAGICK_BIN = Join-Path $PSScriptRoot 'runtime\imagemagick\magick.exe'
-   $env:MAGICK_CODER_MODULE_PATH = Join-Path $PSScriptRoot 'runtime\imagemagick\modules\coders'
-   $env:MAGICK_FILTER_MODULE_PATH = Join-Path $PSScriptRoot 'runtime\imagemagick\modules\filters'
-   $env:MAGICK_CONFIGURE_PATH = Join-Path $PSScriptRoot 'runtime\imagemagick'
-   & (Join-Path $PSScriptRoot 'runtime\node.exe') (Join-Path $PSScriptRoot 'application\build\src\setup\launcher.js')
-   exit $LASTEXITCODE
-   ```
+    ```powershell
+    $env:MAGICK_BIN = Join-Path $PSScriptRoot 'runtime\imagemagick\magick.exe'
+    $env:MAGICK_CODER_MODULE_PATH = Join-Path $PSScriptRoot 'runtime\imagemagick\modules\coders'
+    $env:MAGICK_FILTER_MODULE_PATH = Join-Path $PSScriptRoot 'runtime\imagemagick\modules\filters'
+    $env:MAGICK_CONFIGURE_PATH = Join-Path $PSScriptRoot 'runtime\imagemagick'
+    & (Join-Path $PSScriptRoot 'runtime\node.exe') (Join-Path $PSScriptRoot 'application\build\src\setup\launcher.js')
+    exit $LASTEXITCODE
+    ```
 4. Save, restart the gateway, and press **Try Again** on the phone.
 
 Current gateways also answer this fault with HTTP 500, not 400, so the phone keeps the
@@ -93,13 +93,13 @@ own words are in `C:\ProgramData\Visilant\logs\launcher.log`, on a line starting
 `DICOM C-ECHO failed:`. Both AE-title rejections give the same sentence in the wizard;
 only the log tells them apart.
 
-| Wizard says | `launcher.log` says | Cause | Fix |
-|---|---|---|---|
-| `cannot reach <host>:<port>, check address and firewall` | `timed out`, or `Connection refused` | Wrong address or port, or a firewall blocks it | Check host and port with IT. Test from the gateway computer: `Test-NetConnection <host> -Port <port>` |
-| `Worklist server refused the AE title…` or `PACS refused the AE title…` | `Called AE Title Not Recognized` | Wrong hospital AE title | Get the exact AE title from IT. It is case-sensitive |
-| The same sentence | `Calling AE Title Not Recognized` | The server does not know the gateway | IT must register the gateway AE title (`VISILANT`) **and the gateway computer's IP address** on that server |
-| `The DICOM tool is missing. Reinstall the complete Windows bundle.` | `not found` | A DCMTK tool is missing | Reinstall the complete bundle |
-| `Check the server address, port, AE titles and firewall with IT, then retry.` | Anything else | Not recognised | Read the log line and send it to support |
+| Wizard says                                                                   | `launcher.log` says                  | Cause                                          | Fix                                                                                                         |
+| ----------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `cannot reach <host>:<port>, check address and firewall`                      | `timed out`, or `Connection refused` | Wrong address or port, or a firewall blocks it | Check host and port with IT. Test from the gateway computer: `Test-NetConnection <host> -Port <port>`       |
+| `Worklist server refused the AE title…` or `PACS refused the AE title…`       | `Called AE Title Not Recognized`     | Wrong hospital AE title                        | Get the exact AE title from IT. It is case-sensitive                                                        |
+| The same sentence                                                             | `Calling AE Title Not Recognized`    | The server does not know the gateway           | IT must register the gateway AE title (`VISILANT`) **and the gateway computer's IP address** on that server |
+| `The DICOM tool is missing. Reinstall the complete Windows bundle.`           | `not found`                          | A DCMTK tool is missing                        | Reinstall the complete bundle                                                                               |
+| `Check the server address, port, AE titles and firewall with IT, then retry.` | Anything else                        | Not recognised                                 | Read the log line and send it to support                                                                    |
 
 ## C-ECHO works, but images do not reach the PACS
 
@@ -141,6 +141,57 @@ A C-ECHO proves only that the server answers. Storing can still be refused.
 - Ask IT to reserve the gateway computer's IP address, so that it does not change after a
   restart.
 
+## Certificate not installed, or rolled back
+
+- **The installer's certificate page will not accept the file.** The red sentence says what
+  to do; see [windows-gateway.md](windows-gateway.md#https-certificate). Nothing is installed
+  until the file passes.
+- **"The installed certificate can't be used: ..."** on the installer's certificate page. A
+  certificate or key file in `C:\ProgramData\Visilant\tls` is missing or damaged. Choose the
+  same `.p12` and password again (or a new one from Visilant); the installer writes the pair
+  again.
+- **The installer's last page says the new certificate could not be used**, or `launcher.log`
+  shows `HTTPS certificate <serial> rolled back: <reason>`. The launcher started the gateway
+  with the new certificate, it was not served, so the previous `config.json` and certificate
+  are back and the gateway is running. For "the HTTPS port is used by another program", find
+  it with `Get-NetTCPConnection -LocalPort 8443`, close it, and run the installer again.
+  Otherwise send the support report to Visilant.
+- **"...could not confirm that the new certificate is in use."** The installer waited 3
+  minutes. Open Gateway Setup (`http://127.0.0.1:8081`): it shows the certificate in use. If
+  it shows the previous one, send the support report to Visilant.
+- **Which certificate is served:** the dashboard's **Diagnostics** shows it (serial,
+  SHA-256, installed), and the gateway log shows
+  `gateway serving HTTPS on port 8443 with certificate serial <serial>` at each start.
+
+## A page says "The gateway is not responding"
+
+The operator page (`:8080/ui`) and the setup wizard (`:8081`) show this banner when the
+gateway or the setup launcher does not answer at all: it is stopped, restarting after a
+crash or power cut, or being updated. An error the gateway itself returned is shown with
+its own message instead.
+
+A save, sign-in or setup step pressed while it is not answering did not happen. The page
+says so where it was pressed: "Not done: the gateway did not answer. Try again once it is
+back."
+
+The page keeps what is on screen, including anything typed into a form, and tries again
+by itself: after 2 seconds, then 4, 8, 16, and every 30 seconds after that. It also tries
+at once when the browser tab is shown again or the network comes back. When the gateway
+answers, the banner goes away and a page that could not load is loaded again. There is no
+need to reload.
+
+A restart takes a few seconds. If the banner stays for more than two minutes it adds what
+to check:
+
+- The gateway computer is on and awake.
+- The gateway is running: `http://127.0.0.1:8080/health` answers on the gateway computer,
+  and `Get-ScheduledTask -TaskName "Visilant InSight-Gateway"` shows `Running`. If not,
+  start it (see [Where to look first](#where-to-look-first)) or restart the computer.
+- `launcher.log` says why it stopped; see [The gateway does not start](#the-gateway-does-not-start).
+
+A setup step that was refused while the launcher restarted is sent again with the new
+setup session, so the wizard does not need a reload either.
+
 ## The gateway does not start
 
 Read `launcher.log`. The usual causes:
@@ -178,9 +229,13 @@ Look for these in the gateway log. Details: [telemetry.md](telemetry.md).
 
 ## Updating an installed gateway
 
-Running `Gateway.cmd` from a newer bundle does **not** update an installed gateway. It
-only reopens and repairs the existing one, so that it never overwrites a working site by
-accident. To apply a fix to an installed gateway, replace the changed files under
-`C:\Program Files\Visilant\InSight-Gateway` by hand while the task is stopped, keep
-`C:\ProgramData\Visilant` untouched, and restart. A proper upgrade command is not yet
-built.
+Run the newer `InSight-Gateway-Setup-<release>.exe` on the gateway computer. It stops the
+gateway, replaces the program in `C:\Program Files\Visilant\InSight-Gateway`, removes files
+the new release no longer uses, and starts the gateway again. `C:\ProgramData\Visilant`
+(settings, accounts, database, images waiting to be sent) is never touched. Images that were
+being sent when the gateway stopped are sent again after the restart.
+
+The same installer takes over a gateway that was installed from a ZIP with `Gateway.cmd`,
+and repairs a damaged installation (missing task, firewall rule, shortcut or program files).
+It refuses an older release over a newer one. See
+[windows-gateway.md](windows-gateway.md#update-repair-and-uninstall).

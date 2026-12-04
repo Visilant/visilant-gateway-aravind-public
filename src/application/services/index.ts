@@ -12,6 +12,7 @@ export { DiagnosticsService } from './DiagnosticsService';
 export { DicomPreviewService } from './DicomPreviewService';
 
 export { SystemService } from './SystemService';
+export { TlsService } from './TlsService';
 
 export { ScreeningExpiry } from './ScreeningExpiry';
 export {

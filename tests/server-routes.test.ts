@@ -72,6 +72,7 @@ test.each(['/ui', '/ui/'])('%s serves HTML', async path => {
 });
 test.each([
     ['/ui/app.js', /javascript/],
+    ['/ui/connection.js', /javascript/],
     ['/ui/app.css', /text\/css/],
 ])('%s serves a static asset', async (path, mime) => {
     const r = await fetch(base + path);
@@ -88,6 +89,7 @@ test.each([
     '/diagnostics',
     '/system/config',
     '/system/device',
+    '/system/tls',
     '/captures/00000000-0000-0000-0000-000000000000/preview',
     '/diagnostics/segments/00000000-0000-0000-0000-000000000000/archive',
 ])('%s requires authentication', async path => {

@@ -57,6 +57,15 @@ export async function startSetupServer(service: SetupService, port = 8081): Prom
         '/api/status',
         route(() => service.status()),
     );
+    // Read only: the installed HTTPS certificate. Nothing on this server installs, replaces or
+    // removes one; the gateway installer does.
+    app.get('/api/certificate', (req, res) => {
+        if (req.headers['x-setup-token'] !== token) {
+            res.status(403).json({ error: 'Reload setup before continuing.' });
+            return;
+        }
+        route(() => service.certificate())(req, res);
+    });
     app.post(
         '/api/draft',
         route(req => service.saveDraft(req.body)),

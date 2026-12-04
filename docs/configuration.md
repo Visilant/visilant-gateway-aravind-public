@@ -54,19 +54,29 @@ Plain HTTP stays on `listen_port`, so phones can move over one at a time.
 | Key | Default / purpose |
 | --- | --- |
 | `https.port` | `8443`; 1 to 65535. Cannot be `listen_port` or 8081. |
-| `https.cert_path` | Required; the gateway certificate (`gateway.pem`). |
-| `https.key_path` | Required; the gateway private key (`gateway.key`). |
+| `https.cert_path` | Required; the gateway certificate, a PEM file in the data folder's `tls` folder. |
+| `https.key_path` | Required; its private key, a PEM file in the same folder. |
 
 ```json
 "https": {
   "port": 8443,
-  "cert_path": "C:\\ProgramData\\Visilant\\tls\\gateway.pem",
-  "key_path": "C:\\ProgramData\\Visilant\\tls\\gateway.key"
+  "cert_path": "C:\\ProgramData\\Visilant\\tls\\gateway-3f9a1c0b7d2e4a65.pem",
+  "key_path": "C:\\ProgramData\\Visilant\\tls\\gateway-3f9a1c0b7d2e4a65.key"
 }
 ```
 
-- The setup wizard sets both paths to the `tls` folder in the data folder. Installing the
-  files: [windows-gateway.md](windows-gateway.md#https-certificate).
+- The Windows installer writes this block: it names the pair in `tls\` after the
+  certificate's fingerprint and points both paths at it. Do not edit the paths by hand on an
+  installed gateway. Installing the certificate:
+  [windows-gateway.md](windows-gateway.md#https-certificate).
+- When the installer has staged a certificate before Gateway Setup ran, Gateway Setup's
+  **Activate** adds this block with the staged pair.
+- A pair copied by hand (for example `gateway.pem` and `gateway.key` from the ZIP instructions
+  of earlier releases) keeps working: the paths may name any file in `tls\`.
+- After a new certificate is installed, the launcher checks that the gateway serves it on
+  `https.port`. When it does not (the port is taken, the gateway stops, or it does not answer
+  within 2 minutes), the launcher puts the previous `config.json` and certificate back and
+  starts the gateway again.
 - The gateway reads both files at start-up. If a file is missing, or the key does not belong
   to the certificate, the gateway does not start, and the log names the file.
 - The app accepts only a certificate issued by Visilant for the name `gateway.visilant`. The

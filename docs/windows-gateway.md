@@ -1,8 +1,9 @@
 # Windows gateway installation and one-time setup
 
 The gateway runs on a Windows x64 computer on the hospital network. The existing
-InSight-Gateway phone app and APK need no changes. The Windows bundle includes Node
-22, the gateway's production dependencies, DCMTK and portable ImageMagick. Installation
+InSight-Gateway phone app and APK need no changes. The gateway ships as one Windows
+installer, `InSight-Gateway-Setup-<release>.exe`, that includes Node 22, the gateway's
+production dependencies, DCMTK and portable ImageMagick. The same files also ship as a ZIP. Installation
 and everyday operation do not download software or require internet access.
 
 ## Prepare before the Aravind call
@@ -37,21 +38,29 @@ the remote call; the wizard still tests the connections on the actual computer.
 
 ## Install and complete setup
 
-1. Verify the ZIP's SHA-256 against the separately supplied release checksum. Extract
-   the entire ZIP; retain its application, runtime and manifest files together.
-2. From the extracted bundle folder, run one command in PowerShell:
+1. Download the installer and the certificate file (`.p12`) to the same folder. Do not
+   double-click the `.p12` ([why](#https-certificate)). Verify the installer's SHA-256
+   against the separately supplied checksum:
 
    ```powershell
-   .\Gateway.cmd
+   Get-FileHash .\InSight-Gateway-Setup-<release>.exe -Algorithm SHA256
    ```
 
-   You can also double-click **Gateway.cmd**. Allow Windows administrator elevation.
-   The command installs and starts the background gateway, then opens the browser
-   wizard. No second terminal or manual service/start commands are needed.
-   The installer checks payload hashes and the Windows SQLite runtime, installs under
-   `C:\Program Files\Visilant\InSight-Gateway`, protects the data directory for SYSTEM
-   and Administrators, and registers a Windows startup task with automatic restart.
+   The installer is not yet code-signed. Right-click it → **Properties** → tick **Unblock**
+   (or run `Unblock-File` on it), so Windows SmartScreen does not stop it. If SmartScreen
+   still shows "Windows protected your PC", choose **More info → Run anyway**. Endpoint
+   protection may need to allow the file by its SHA-256.
+2. Run the installer and allow Windows administrator elevation ("Unknown publisher" until
+   the installer is signed). Keep the computer on until it finishes. It checks the
+   computer, asks for the HTTPS certificate file and its password
+   ([HTTPS certificate](#https-certificate)), installs under `C:\Program Files\Visilant\InSight-Gateway`, protects the data
+   directory for SYSTEM and Administrators, registers a Windows startup task with automatic
+   restart, adds the firewall rules and starts the gateway. Keep **Open Gateway Setup**
+   ticked on the last page: it opens the browser wizard.
    The task runs as SYSTEM; use local fixed storage, not mapped network drives.
+
+   With the ZIP instead: verify the ZIP's SHA-256, extract all of it, and run
+   **Gateway.cmd** from the extracted folder. It installs the same way.
 3. Complete the browser wizard at `http://127.0.0.1:8081` **on the Windows computer**:
    check the computer, save/test hospital connections, and create the first account.
    That account has the existing `ADMIN` role and also works on the phone. The
@@ -75,10 +84,10 @@ allows only the bundled `node.exe`, only TCP on the gateway port (8080 unless ch
 in the wizard), and only from the local subnet. It applies to the Domain, Private
 **and Public** profiles: Windows often classes a hospital LAN as Public on a PC that
 is not domain-joined, and phones would then be silently blocked. The port and
-local-subnet limits keep the Public profile narrow. Running **Gateway.cmd** again
+local-subnet limits keep the Public profile narrow. Running the installer again
 checks the rule and recreates it if it is missing or has the wrong scope. Each gateway
 start also moves the rule to the port saved in the wizard. If you change the gateway
-port, restart the computer or run **Gateway.cmd** again before the phone test.
+port, restart the computer or run the installer again before the phone test.
 Hospital IT must approve routing or additional firewall rules for a phone on another
 VLAN. Setup itself binds only to
 loopback on port 8081 and checks Host, Origin, Fetch Metadata and a per-launch request
@@ -90,22 +99,75 @@ removed, the next start removes that rule.
 
 ## HTTPS certificate
 
-Each gateway has its own certificate and private key, issued by Visilant. The app accepts
-only these certificates; ask your Visilant contact for the two files for this gateway.
+Phones send patient images to the gateway over an encrypted HTTPS connection. Each gateway has
+its own certificate from Visilant; phones accept only certificates Visilant issued. Visilant
+sends two things, by two different channels:
 
-1. Copy them into `C:\ProgramData\Visilant\tls\`: `gateway.pem` (the certificate) and
-   `gateway.key` (the private key).
-2. Add the `https` block to `C:\ProgramData\Visilant\config.json`. See
-   [configuration.md](configuration.md#https).
-3. Restart the gateway. The log shows `gateway serving HTTPS on port 8443`.
-4. On the phone, set the gateway address to `https://<gateway IP>:8443`.
+- the certificate file, `<site>.p12`, next to the installer;
+- its password, separately.
 
-> **Warning:** `gateway.key` is a secret. Do not email it, put it in Git or keep it on a
-> shared drive. Delete it from the computer you copied it from.
+> **Do not double-click the certificate file.** Windows would open its Certificate Import Wizard
+> and put the gateway's private key into the Windows certificate store, where other programs can
+> use it. Leave the file where you downloaded it; the installer reads it from there.
 
-- If the gateway does not start after step 3, read the log: it names the missing or wrong
-  file. Remove the `https` block to return to HTTP only.
-- Plain HTTP keeps working on the gateway port until every phone uses HTTPS.
+**On every run, the installer shows "Secure connection for phones"** after "Checking this
+computer" (and "Gateway already installed", on an update):
+
+- **A valid certificate is installed**: the page shows its issuer, serial and install date.
+  **Keep the installed certificate** is selected; **Replace it with a new certificate file**
+  shows the file and password fields.
+- **No certificate is installed**: choose the `.p12` with **Browse…** and type the password
+  Visilant sent with it (not a Windows or gateway password). This is required: a release
+  installer has no way to skip it. **Cancel** changes nothing.
+- **The installed certificate can't be used** (for example "the key file is missing"): the same
+  required fields, with the reason above them. The installer never keeps a copy of the `.p12`,
+  so you need the file and password again.
+
+**Next** checks the file before anything is installed. On failure you stay on the page with
+one sentence in red:
+
+| Message starts with                                                                  | What to do                                                                 |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| "The password does not open this file."                                              | Retype the password Visilant sent with this file.                          |
+| "This is not a certificate file." / "...not the certificate file Visilant sent"      | Choose the `.p12` Visilant sent for this gateway.                          |
+| "This is not a Visilant gateway certificate."                                        | The file was not issued by Visilant. Ask Visilant for this gateway's file. |
+| "This certificate is not valid today."                                               | Check the computer's date and time, then ask Visilant.                     |
+| "This certificate is not for gateway.visilant." and other "Ask Visilant..." messages | Ask Visilant for a new certificate file.                                   |
+
+The **Ready to install** page names the certificate that will be installed, or says the
+installed one is kept. While installing, the installer writes the certificate to
+`C:\ProgramData\Visilant\tls\`, adds the `https` block to `config.json`, starts the gateway
+and checks that the gateway serves the new certificate ("Checking the secure connection. This
+can take up to 3 minutes..."). The last page shows the phone address:
+**https://`<IP>`:8443**, one line per network address. On a new computer it reads "After
+Gateway Setup, phones connect to this gateway at ...". Set that address on each phone.
+
+If the gateway cannot serve the new certificate (for example another program uses port 8443),
+the gateway puts the previous settings back and keeps running, and the last page says why. Send
+the support report to Visilant. See [troubleshooting.md](troubleshooting.md#certificate-not-installed-or-rolled-back).
+
+After the install, delete the `.p12` from the Downloads folder and empty the Recycle Bin.
+
+**Replace the certificate** (lost, stolen or wrong): Visilant sends a new `.p12` and password.
+Run the installer again (the release already installed, or a newer one), choose **Replace it
+with a new certificate file**, pick the file and type the password. The new certificate is
+checked and served before the old one is deleted; phones need no change. Away from the
+hospital, do this over remote desktop to the gateway computer: there is no upload over the
+network. Only a Windows administrator on the gateway computer can run the installer.
+
+**Silent installs** (`/SILENT` or `/VERYSILENT`, for IT tools):
+
+| Switch               | Meaning                                                                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/CERTFILE="<path>"` | Install or replace with this file. The password is read from the environment variable `INSIGHT_GATEWAY_CERT_PASSWORD`, never the command line. |
+| `/KEEPCERTIFICATE`   | Keep the installed certificate; stops (exit code 7) if none is valid. Also what happens with no switch when a valid one is installed.          |
+| `/NOCERTIFICATE`     | Development builds only; a release refuses it.                                                                                                 |
+
+Two of these together are refused. Exit codes: 7 the certificate was refused (nothing changed),
+10 the gateway could not be configured, 11 the new certificate was rolled back, 12 the installer
+could not confirm the new certificate within 3 minutes (check Gateway Setup).
+
+Plain HTTP keeps working on the gateway port until every phone uses HTTPS.
 
 ## Resume, support and existing installations
 
@@ -118,13 +180,8 @@ checks retain saved settings for correction. Configuration cannot be replaced th
 the wizard after account activation. An interruption between account creation and
 configuration publication requires the **same original account and password** to resume.
 
-Run **Gateway.cmd** again or use the desktop shortcut to resume a successful
-installation. The command detects the installed files and task, starts that existing
-installation if necessary, and opens the saved setup; it never overwrites or upgrades
-an existing deployment. Incomplete/unknown installations require administrator repair.
-An interrupted installer may need administrator repair of its files/task/firewall rule;
-keep the data folder intact. There is no upgrade command yet; see "Updating an installed
-gateway" in `docs/troubleshooting.md`. Never delete a database, WAL or capture folder to restart setup.
+Use the desktop shortcut to resume setup after a successful installation.
+Never delete a database, WAL or capture folder to restart setup.
 
 **Download support report** exports a deliberate allowlist: build identity, platform,
 runtime, setup timestamps, aggregate delivery counts and component health. It excludes
@@ -149,23 +206,50 @@ saved filters survive restart and override those fields in the config file.
 A missing order number requires the hospital MWL to supply the real imaging order ID in
 Accession Number. Filter changes cannot invent that value.
 
-The extracted bundle includes `uninstall.ps1` and `uninstall.sh`. From a separate bundle
-folder, use PowerShell as administrator:
+## Update, repair and uninstall
 
-```powershell
-# Preview only:
-powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
-# Remove installed program/task/firewall/shortcut, preserving saved data:
-powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -Apply
-```
+**Update.** Run the newer installer. It stops the gateway, replaces the program, removes files
+the new release no longer uses, and starts the gateway again. Settings, accounts and images
+waiting to be sent are kept; images that were being sent are sent again after the restart.
+The wizard does not reopen; the last page offers the gateway status page. The installer also
+takes over a gateway installed from the ZIP with `Gateway.cmd`. While it works, the installer
+window says what it is doing (checking the installed gateway, stopping it, starting it again);
+starting the gateway at the end can take up to a minute. The certificate page appears on every
+update: keep the installed certificate, or replace it. The last page's **Open gateway status**
+is ticked.
 
-For an explicitly authorized full test reset, add `-PurgeData -DataDeletionConfirmation
-'DELETE GATEWAY DATA'`. This permanently erases accounts, settings and unsent photographs.
-Git Bash has the equivalent `bash uninstall.sh --apply --purge-data --confirm-delete-data`.
-Without `--apply` it previews only. The scripts target standard installation paths and
-refuse linked paths or unexpected task/rule ownership. Custom data paths stay untouched.
-With data kept, the installer refuses to install again, and there is no way yet to
-reinstall over kept data. Never purge a hospital gateway as a routine debugging step.
+**Repair.** Run the same installer again. It recreates a missing or disabled startup task, a
+missing or wrong firewall rule, the desktop shortcut and missing or changed program files,
+and lists what it repaired on its last page.
+
+**If an update is interrupted.** After Cancel while files are copied, the installer starts
+the gateway again and says so, but its files may be a mix of two releases. After a power cut
+during the copy, the gateway does not start at the next boot. Either way, run the installer
+again; it completes the update. Saved data is never touched.
+
+**Uninstall.** Open **Settings → Apps → Installed apps**, find **InSight-Gateway** and choose
+**Uninstall**. This removes the program, the startup task, both firewall rules and the desktop
+shortcut, and keeps `C:\ProgramData\Visilant`. Running the installer again later reinstalls
+over the kept data: the same account, settings and waiting images. Deleting the saved data is
+a separate, deliberate step for test computers only: `uninstall.ps1 -Apply -PurgeData
+-DataDeletionConfirmation 'DELETE GATEWAY DATA'` from the ZIP's folder, in PowerShell as
+administrator, after uninstalling. It permanently erases accounts, settings and unsent
+photographs. Never purge a hospital gateway as a routine debugging step.
+
+### When the installer refuses
+
+Before it changes anything, the installer checks the computer. When something that is not
+the gateway's is in the way, it stops, says that nothing was changed, and names what to do:
+
+| Message starts with                                | What to do                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| "... is a link to ..."                             | The program or data folder is a junction or symbolic link. Replace it with a normal folder.      |
+| "The task 'Visilant InSight-Gateway' runs ..."     | A different program uses the gateway's task name. Delete that task in Task Scheduler if unneeded. |
+| "The firewall rule '...' allows ..."               | A rule with the gateway's name belongs to another program. Delete it if unneeded.                 |
+| "This computer has InSight-Gateway r5 ..."         | The installer is older than the installed gateway. Use the newer installer.                       |
+| "... A development build cannot replace a release" | Use a release installer.                                                                           |
+| "Port 8081 is used by ..."                         | Close the named program (often a second gateway started by hand), then run the installer again.   |
+| "A gateway process (...) did not stop"             | Restart the computer, then run the installer again. The gateway was started again meanwhile.     |
 
 ## Logs and troubleshooting
 
@@ -175,32 +259,36 @@ Both the launcher and the gateway write to the console and to a rotating file in
 - `launcher.log` records setup startup, the cause of a launcher failure (error name and
   code, or a configuration sentence), and each gateway exit with its exit code and signal.
 - `gateway.log` records the gateway's own events, including queue and DICOM failures.
-- `install-<date>.log` is a transcript of each installer run. When the installer
-  fails, its window stays open with the error and the path of this file.
+- `install-<date>.log` records what the installer found, decided and did, one file per
+  day. When the installer cannot finish, it shows the error and the path of this file.
+  The installer's own log is `Setup Log <date>.txt` in the installing user's `%TEMP%`.
 - `firewall.log` is written only when a start repairs the firewall rule or cannot
   check it.
 
 The folder is readable by administrators only.
 
 `launcher.log` and `gateway.log` rotate at 5 MB and five files of each are kept.
-`install-<date>.log` (one per installer run) and `firewall.log` are small and are not
-rotated. The
+`install-<date>.log` and `firewall.log` are small and are not rotated. The
 logs contain no patient data, credentials or DICOM command lines. Check these files
 first when the gateway restarts repeatedly, then send the relevant lines to IT or
 support. Do not delete the data folder to clear logs.
 
-## Build the Windows bundle
+## Build the Windows installer
 
-This ZIP is built from the source repository on a Windows x64 computer. From a clone,
-`windows\setup.ps1` builds it and installs it in one step; `windows\package.ps1` builds
-only the ZIP. Both are described in the repository's `docs/windows-setup.md` and
-`docs/development.md`.
+The installer and the ZIP are built from the source repository on a Windows x64 computer.
+From a clone, `windows\setup.ps1` builds them and runs the installer in one step;
+`windows\package.ps1` builds only. Both are described in the repository's
+`docs/windows-setup.md` and `docs/development.md`. Building needs Inno Setup 6, which
+`setup.ps1` downloads.
 
-The bundle ships portable DCMTK and ImageMagick, `node.exe` with its `LICENSE`, and the
+A build of a commit tagged `gateway-r<N>` is release `r<N>`. Any other build is a
+development build, `dev-<commit>`, which cannot replace a release.
+
+The installer ships portable DCMTK and ImageMagick, `node.exe` with its `LICENSE`, and the
 gateway's production dependencies built for Windows. The packager test-converts a JPEG
 with the bundled ImageMagick before it builds, and step 1 of the setup wizard converts one
 on the site computer. It does not build or package an APK.
 
-Test a new bundle on a different, clean Windows computer before sending it to a site: the
-build computer already has the tools on `PATH`, which would hide a problem in how the
-bundle finds its own. Verify redistribution terms for the supplied tool distributions.
+Test a new installer on a different, clean Windows computer before sending it to a site:
+the build computer already has the tools on `PATH`, which would hide a problem in how the
+gateway finds its own. Verify redistribution terms for the supplied tool distributions.

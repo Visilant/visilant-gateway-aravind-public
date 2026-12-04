@@ -9,7 +9,7 @@ import { promisify } from 'util';
 import { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { isEmail } from 'class-validator';
-import { GatewayConfig, DicomNodeConfig, validateConfig, loadConfig } from '../config';
+import { GatewayConfig, DicomNodeConfig, HttpsConfig, validateConfig, loadConfig } from '../config';
 import { readTlsFiles } from '../config/tls';
 import { createDatabase, SettingEntity, UserEntity, UserRole } from '../infrastructure/database';
 import { DicomClient } from '../infrastructure/dicom';
@@ -21,6 +21,15 @@ import type {
 import { ToolMissingError, describeFailure } from '../infrastructure/dicom/DicomClient';
 import type { Logger } from '../infrastructure/logger';
 import { safeErrorDetail } from './safe-error';
+import { atomicJson } from '../infrastructure/storage/atomic-json';
+import { notServedSentence } from '../certificate/codes';
+import { DEFAULT_HTTPS_PORT } from '../certificate/CertificateInstaller';
+import {
+    CertificateLifecycle,
+    CertificateStatus,
+    VerifyOutcome,
+    syncHttpsFirewall,
+} from './CertificateLifecycle';
 
 export interface Check {
     name: string;
@@ -77,25 +86,7 @@ export function describeEchoFailure(error: unknown, name: string, node: DicomNod
     return 'Check the server address, port, AE titles and firewall with IT, then retry.';
 }
 
-export async function atomicJson(file: string, value: unknown): Promise<void> {
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-        await fs.writeFile(temporary, JSON.stringify(value, null, 2) + '\n', {
-            mode: 0o600,
-            flag: 'wx',
-        });
-        // Flush before publication. An interrupted setup leaves the previous whole file.
-        const handle = await fs.open(temporary, 'r+');
-        try {
-            await handle.sync();
-        } finally {
-            await handle.close();
-        }
-        await fs.rename(temporary, file);
-    } finally {
-        await fs.rm(temporary, { force: true });
-    }
-}
+export { atomicJson };
 
 export function defaultConfig(directory: string): Partial<GatewayConfig> {
     return {
@@ -155,9 +146,18 @@ export function setupConfig(raw: unknown, directory: string): GatewayConfig {
                 'Choose an HTTPS port other than the gateway port; 8081 is reserved for setup.',
             );
         }
-        // The certificate files always live in the data folder, like the database.
-        config.https.cert_path = path.join(directory, 'tls', 'gateway.pem');
-        config.https.key_path = path.join(directory, 'tls', 'gateway.key');
+        // The certificate files always live in the data folder's tls folder, like the database
+        // in the data folder. Any pair of .pem/.key files directly in it is kept (the installer
+        // names them after the certificate); anything else gets the default names.
+        const tls = path.join(directory, 'tls');
+        const inTls = (file: string, extension: string) =>
+            path.dirname(path.resolve(file)) === tls &&
+            /^[A-Za-z0-9._-]+$/.test(path.basename(file)) &&
+            path.extname(file).toLowerCase() === extension;
+        if (!inTls(config.https.cert_path, '.pem') || !inTls(config.https.key_path, '.key')) {
+            config.https.cert_path = path.join(tls, 'gateway.pem');
+            config.https.key_path = path.join(tls, 'gateway.key');
+        }
     }
     return config;
 }
@@ -166,6 +166,8 @@ export class SetupService {
     private state: SetupState = {};
     private config?: GatewayConfig;
     private busy = false;
+    // The launcher's check of a certificate committed before this start, while it runs.
+    private settling?: Promise<VerifyOutcome>;
     readonly configPath: string;
     readonly statePath: string;
     constructor(
@@ -173,6 +175,8 @@ export class SetupService {
         private readonly logger: Logger,
         private readonly startGateway: (config: GatewayConfig) => void,
         private readonly gatewayToken: string,
+        // The HTTPS certificate install flow (the launcher passes it; tests may leave it out).
+        private readonly certificates?: CertificateLifecycle,
     ) {
         this.configPath = path.join(directory, 'config.json');
         this.statePath = path.join(directory, 'setup-state.json');
@@ -187,7 +191,21 @@ export class SetupService {
             throw err;
         }
         this.config = loadConfig(this.configPath);
+        // An install record left by the installer (or an interrupted one) is settled before
+        // the gateway starts; a committed certificate is checked once it has started.
+        const verify = this.certificates ? await this.certificates.beforeStart() : false;
         this.startGateway(this.config);
+        if (verify) this.settling = this.settleCertificate();
+    }
+    private async settleCertificate(): Promise<VerifyOutcome> {
+        const outcome = await this.certificates!.verify(this.config!.listen_port);
+        // A rollback rewrote config.json.
+        this.config = loadConfig(this.configPath);
+        return outcome;
+    }
+    // Resolves when the certificate check started at launch has finished (tests).
+    async settled(): Promise<VerifyOutcome | undefined> {
+        return this.settling;
     }
     // Setup progress is only a wizard convenience. Once config.json is valid, a damaged
     // progress file must not stop the hospital's gateway from starting. Log the code only.
@@ -387,11 +405,24 @@ export class SetupService {
         email?: unknown;
         username?: unknown;
         password?: unknown;
-    }): Promise<void> {
-        await this.exclusive(async () => {
+    }): Promise<{ ok: true; warning?: string } | void> {
+        return this.exclusive(async () => {
             this.editable();
-            const config = this.state.draft;
-            if (!config) throw new Error('Save the hospital details first.');
+            const draft = this.state.draft;
+            if (!draft) throw new Error('Save the hospital details first.');
+            // A certificate the installer staged before setup becomes the https block.
+            const staged = this.certificates
+                ? await this.certificates.installer.stagedPair()
+                : null;
+            const config: GatewayConfig = staged
+                ? Object.assign(new GatewayConfig(), draft, {
+                      https: Object.assign(new HttpsConfig(), {
+                          port: draft.https?.port ?? DEFAULT_HTTPS_PORT,
+                          cert_path: staged.cert_path,
+                          key_path: staged.key_path,
+                      }),
+                  })
+                : draft;
             if (
                 typeof body.email !== 'string' ||
                 !isEmail(body.email.trim()) ||
@@ -468,9 +499,29 @@ export class SetupService {
             } finally {
                 await fs.rm(temporary, { force: true });
             }
+            // config.json first, the record second: a power cut between them leaves `staged`
+            // with config.json naming the pair, which the next start verifies.
+            if (staged) await this.certificates!.installer.markActivated();
             this.config = config;
             this.startGateway(config);
+            if (staged) {
+                const outcome = await this.certificates!.verify(config.listen_port);
+                this.config = loadConfig(this.configPath);
+                if (!outcome.ok) throw new Error(notServedSentence(outcome.reason));
+            }
+            const warning = this.config.https ? await syncHttpsFirewall(this.logger) : null;
+            return warning ? { ok: true as const, warning } : undefined;
         });
+    }
+    // The installed certificate, for the wizard's read-only card. No PEM, key or path.
+    async certificate(): Promise<CertificateStatus> {
+        if (this.certificates) return this.certificates.status();
+        const https = this.config?.https;
+        return {
+            https: https ? { port: https.port } : null,
+            certificate: null,
+            last_install: null,
+        };
     }
     async bridge(
         route: string,
@@ -588,6 +639,7 @@ export class SetupService {
     }
     async support() {
         const status = await this.status();
+        const tls = await this.certificate().catch(() => null);
         // An explicit allowlist: no environment, credentials, raw errors, addresses,
         // capture identifiers, patient fields, database contents or configuration dump.
         return {
@@ -603,6 +655,13 @@ export class SetupService {
             reboot_observed: status.reboot_observed,
             progress: status.progress,
             health: status.health,
+            https: {
+                enabled: !!tls?.https,
+                serial: tls?.certificate?.serial ?? null,
+                sha256: tls?.certificate?.sha256 ?? null,
+                last_install_state: tls?.last_install?.state ?? null,
+                last_install_error_code: tls?.last_install?.error_code ?? null,
+            },
         };
     }
 }

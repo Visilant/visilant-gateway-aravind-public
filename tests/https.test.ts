@@ -13,6 +13,9 @@ import { GatewayConfig, HttpsConfig } from '../src/config';
 import { buildDataSourceOptions } from '../src/infrastructure/database/options';
 import { DiagnosticRecorder } from '../src/infrastructure/diagnostics';
 import { GatewayServer } from '../src/presentation/server';
+import { TlsService } from '../src/application/services/TlsService';
+import { realProbes } from '../src/setup/certificate-probes';
+import { X509Certificate } from 'crypto';
 import { CONFIG, DATABASE, LOGGER, RECORDER } from '../src/tokens';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'tls');
@@ -95,7 +98,9 @@ test('serves the same app over HTTPS with the gateway certificate, and HTTP keep
         expect(
             (await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/ui`)).status,
         ).toBe(200);
-        expect(logger.info).toHaveBeenCalledWith(`gateway serving HTTPS on port ${port}`);
+        expect(logger.info).toHaveBeenCalledWith(
+            `gateway serving HTTPS on port ${port} with certificate serial a1b2c`,
+        );
     } finally {
         await closeAll(server);
     }
@@ -141,4 +146,53 @@ test('when the HTTPS port is taken, startup fails and the HTTP port is released'
     } finally {
         await new Promise<void>(resolve => taken.close(() => resolve()));
     }
+});
+
+test("the launcher's check sees the certificate the gateway serves, trusting only the root", async () => {
+    const port = await freePort();
+    const server = gateway({
+        port,
+        cert_path: fixture('gateway-2.pem'),
+        key_path: fixture('gateway-2.key'),
+    });
+    await server.start();
+    try {
+        const probe = realProbes(readFileSync(fixture('test-root.pem'), 'utf8'));
+        const expected = new X509Certificate(readFileSync(fixture('gateway-2.pem'))).fingerprint256
+            .replace(/:/g, '')
+            .toLowerCase();
+        expect(await probe.served(port, 5000)).toEqual({ served: expected });
+        const otherRoot = realProbes(readFileSync(fixture('other-root.pem'), 'utf8'));
+        expect(await otherRoot.served(port, 5000)).toEqual({ error: 'untrusted' });
+        expect(await probe.portInUse(port)).toBe(true);
+    } finally {
+        await closeAll(server);
+    }
+    expect(await realProbes('').served(port, 2000)).toEqual({ error: 'unreachable' });
+});
+
+test('GET /system/tls shows the served certificate without PEM, key or path', () => {
+    const config = Object.assign(new GatewayConfig(), {
+        https: Object.assign(new HttpsConfig(), {
+            port: 8443,
+            cert_path: fixture('gateway.pem'),
+            key_path: fixture('gateway.key'),
+        }),
+    });
+    const status = new TlsService(config).status();
+    expect(status).toMatchObject({
+        enabled: true,
+        port: 8443,
+        certificate: {
+            serial: 'a1b2c',
+            issuer: 'Test Root',
+            subject_alt_name: 'DNS:gateway.visilant',
+        },
+    });
+    expect(JSON.stringify(status)).not.toMatch(/BEGIN|fixtures|\.pem|\.key/);
+    expect(new TlsService(new GatewayConfig()).status()).toEqual({
+        enabled: false,
+        port: null,
+        certificate: null,
+    });
 });

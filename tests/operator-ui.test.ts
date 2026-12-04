@@ -3,37 +3,61 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(path.join(__dirname, '../src/presentation/ui/app.js'), 'utf8');
+const connectionSource = fs.readFileSync(
+    path.join(__dirname, '../src/presentation/ui/connection.js'),
+    'utf8',
+);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify({ data }), { status });
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function page(fetchRoute: (url: string) => Promise<Response>, hash = '#/queue') {
-    const root = { innerHTML: '', prepend: jest.fn() };
+function page(
+    fetchRoute: (url: string) => Promise<Response>,
+    hash = '#/queue',
+    { signedOut = false, healthDown = false } = {},
+) {
+    const root = { innerHTML: '', prepend: jest.fn(), querySelector: () => null };
     const account = { innerHTML: '' };
     const incoming = { innerHTML: '' },
         explanation = { innerHTML: '' };
     const timeouts = new Map<number, { callback: () => void; delay: number }>();
     let nextTimeout = 0;
-    const storage = new Map([
-        ['token', 'old-token'],
-        ['refresh_token', 'old-refresh'],
-    ]);
+    const storage = new Map(
+        signedOut
+            ? []
+            : [
+                  ['token', 'old-token'],
+                  ['refresh_token', 'old-refresh'],
+              ],
+    );
     const documentEvents: Record<string, (event: unknown) => Promise<void>> = {};
     const windowEvents: Record<string, () => void> = {};
     const location = { hash };
+    const banner = {
+        hidden: true,
+        textContent: '',
+        append(...parts: (string | { textContent: string })[]) {
+            this.textContent += parts
+                .map(part => (typeof part === 'string' ? part : part.textContent))
+                .join('');
+        },
+    };
     const fetch = jest.fn((url: string, _init?: RequestInit) =>
-        url === '/health' ? Promise.resolve(json({})) : fetchRoute(url),
+        url === '/health' && !healthDown ? Promise.resolve(json({})) : fetchRoute(url),
     );
     const confirm = jest.fn(() => true);
-    vm.runInNewContext(source, {
+    const context = vm.createContext({
         document: {
+            createElement: () => ({ textContent: '', className: '', setAttribute() {} }),
             getElementById: (id: string) =>
                 id === 'root'
                     ? root
-                    : id === 'incoming-worklist-records'
-                      ? incoming
-                      : id === 'worklist-result'
-                        ? explanation
-                        : account,
+                    : id === 'connection'
+                      ? banner
+                      : id === 'incoming-worklist-records'
+                        ? incoming
+                        : id === 'worklist-result'
+                          ? explanation
+                          : account,
             querySelectorAll: () => [],
             body: { classList: { toggle() {} } },
             addEventListener: (name: string, callback: (event: unknown) => Promise<void>) => {
@@ -53,7 +77,13 @@ function page(fetchRoute: (url: string) => Promise<Response>, hash = '#/queue') 
         },
         fetch,
         Headers,
-        FormData,
+        // A test form carries its typed values as `fields`.
+        FormData: class extends FormData {
+            constructor(form?: { fields?: FormData }) {
+                super();
+                form?.fields?.forEach((value, key) => this.set(key, value));
+            }
+        },
         URL: { createObjectURL: () => 'blob:preview', revokeObjectURL() {} },
         setInterval: () => 1,
         clearInterval() {},
@@ -65,7 +95,10 @@ function page(fetchRoute: (url: string) => Promise<Response>, hash = '#/queue') 
         },
         clearTimeout: (id: number) => timeouts.delete(id),
     });
+    vm.runInContext(connectionSource, context);
+    vm.runInContext(source, context);
     return {
+        banner,
         root,
         storage,
         documentEvents,
@@ -469,4 +502,82 @@ test('a rejected incoming row and inspection omissions remain explicit', async (
     await click(ui, 'worklist-inspection-clear');
     expect(ui.incoming.innerHTML).toBe('');
     expect(ui.timeouts.size).toBe(0);
+});
+
+test('a gateway that stops answering shows one calm banner, never "Failed to fetch", and recovers by itself', async () => {
+    let up = false;
+    const ui = page(async url => {
+        if (!up) throw new TypeError('Failed to fetch');
+        return url === '/captures' ? json([]) : json({});
+    });
+    await settle();
+    expect(ui.root.innerHTML).not.toContain('Failed to fetch');
+    expect(ui.banner.hidden).toBe(false);
+    expect(ui.banner.textContent).toContain('The gateway is not responding.');
+    expect(ui.banner.textContent).toContain('reconnect automatically');
+
+    // A button pressed while it is down adds no second message.
+    await ui.documentEvents.click({
+        target: { closest: () => ({ dataset: { action: 'sync' }, disabled: false }) },
+        preventDefault() {},
+    });
+    expect(ui.root.prepend).toHaveBeenCalledTimes(1);
+    expect(ui.root.prepend.mock.calls[0][0].textContent).toMatch(
+        /^Not done: the gateway did not answer/,
+    );
+    const retries = [...ui.timeouts.values()];
+    expect(retries).toHaveLength(1);
+    expect(retries[0].delay).toBe(2000);
+
+    up = true;
+    const [id, retry] = [...ui.timeouts][0];
+    ui.timeouts.delete(id);
+    retry.callback();
+    for (let i = 0; i < 5; i++) await settle();
+    expect(ui.banner.hidden).toBe(true);
+    expect(ui.root.innerHTML).toContain('<h1>Queue</h1>');
+});
+
+test('an error the gateway returned is still shown with its own message', async () => {
+    const ui = page(
+        async () => new Response(JSON.stringify({ error: 'Database is locked' }), { status: 500 }),
+    );
+    await settle();
+    expect(ui.root.innerHTML).toContain('Database is locked');
+    expect(ui.banner.hidden).toBe(true);
+});
+
+test('sign-in while the gateway is down keeps what was typed and shows no raw error', async () => {
+    const ui = page(async () => {
+        throw new TypeError('Failed to fetch');
+    });
+    ui.storage.clear();
+    await settle();
+    const error = { textContent: '' },
+        button = { disabled: false };
+    const fields = new FormData();
+    fields.set('email', 'operator@example.org');
+    fields.set('password', 'typed-password');
+    const form = {
+        id: 'signin',
+        fields,
+        querySelector: (selector: string) => (selector === '.error' ? error : button),
+    };
+    await ui.documentEvents.submit({ target: form, preventDefault() {} });
+    expect(error.textContent).toMatch(/^Not done: the gateway did not answer/);
+    expect(button.disabled).toBe(false);
+    expect(ui.banner.hidden).toBe(false);
+    expect(ui.banner.textContent).not.toContain('Failed to fetch');
+});
+
+test('a signed-out page shows the banner when the gateway is not answering', async () => {
+    const ui = page(
+        async () => {
+            throw new TypeError('Failed to fetch');
+        },
+        '#/queue',
+        { signedOut: true, healthDown: true },
+    );
+    await settle();
+    expect(ui.banner.hidden).toBe(false);
 });

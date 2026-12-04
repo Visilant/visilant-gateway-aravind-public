@@ -241,6 +241,7 @@ Responses that expose patient content use `Cache-Control: no-store`.
 | `GET` | `/diagnostics/runs/:runId` | Roll-up across contributing segments and capture references. |
 | `GET` | `/system/config` | Effective config and runtime metadata; no signing secrets, and `telemetry.central_token` shows as `(set)`. |
 | `GET` | `/system/device` | Current process and storage sample plus the last 12 samples at five-second intervals. |
+| `GET` | `/system/tls` | The HTTPS certificate this process serves: `enabled`, `port` and `certificate` (`serial`, `sha256`, `subject_alt_name`, `issuer`, `valid_from`, `valid_to`, `installed_at`), or `certificate: null` when it cannot be read. Never the key or a path. |
 
 Failed captures also degrade `/health` and need operator attention. The app upload queue
 and the gateway delivery queue are separate; see [architecture.md](architecture.md).

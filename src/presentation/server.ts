@@ -13,6 +13,8 @@ import { UnauthorizedError, useContainer, useExpressServer } from 'routing-contr
 import Container, { Inject, Service } from 'typedi';
 import type { GatewayConfig } from '../config';
 import { readTlsFiles } from '../config/tls';
+import { X509Certificate } from 'crypto';
+import { summarize } from '../certificate/summary';
 import type { Logger } from '../infrastructure/logger';
 import { CONFIG, LOGGER } from '../tokens';
 import {
@@ -197,7 +199,7 @@ export class GatewayServer {
                 await this.listen(
                     createHttpsServer(tlsFiles, app),
                     this.config.https.port,
-                    `gateway serving HTTPS on port ${this.config.https.port}`,
+                    `gateway serving HTTPS on port ${this.config.https.port} with certificate serial ${servedSerial(tlsFiles.cert)}`,
                 );
             } catch (err) {
                 await new Promise<void>(resolve => this.close(resolve));
@@ -233,5 +235,13 @@ export class GatewayServer {
                 resolve(server);
             });
         });
+    }
+}
+
+function servedSerial(cert: Buffer): string {
+    try {
+        return summarize(new X509Certificate(cert)).serial;
+    } catch {
+        return 'unknown';
     }
 }

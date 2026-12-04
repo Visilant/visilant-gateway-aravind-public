@@ -3,14 +3,20 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\setup.ps1
 #
 # 1. Checks Windows x64, Git and Node 22.
-# 2. Downloads DCMTK and portable ImageMagick into C:\Tools (once), checks their SHA-256,
-#    and adds them to your user PATH.
-# 3. Installs the repository dependencies and builds the Windows bundle (package.ps1).
-# 4. Runs the bundle's Gateway.cmd, which installs the gateway and opens the wizard.
+# 2. Downloads DCMTK, portable ImageMagick and Inno Setup into C:\Tools (once), checks
+#    their SHA-256, and adds DCMTK and ImageMagick to your user PATH.
+# 3. Installs the repository dependencies and builds the Windows bundle and installer
+#    (package.ps1).
+# 4. Runs the installer, which installs the gateway (or updates an installed one, keeping
+#    its data) and opens the wizard.
 #
-# Safe to run again. Tools already in C:\Tools are kept, and an installed gateway is
-# reopened, never overwritten.
-param([string]$ToolsDirectory = 'C:\Tools')
+# Safe to run again. Tools already in C:\Tools are kept.
+#
+# -NoInstall stops after step 3: it builds the installer without running it (used by CI).
+# -CertificateFile <.p12> fills in the installer's certificate page with a test computer's
+# certificate file; without it the page offers "Continue without a certificate" already ticked
+# (/NOCERTIFICATE, development builds only). The password is always typed on the page.
+param([string]$ToolsDirectory = 'C:\Tools', [switch]$NoInstall, [string]$CertificateFile)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $ProgressPreference = 'SilentlyContinue'   # the progress bar makes downloads many times slower
@@ -27,10 +33,13 @@ $magickSha256 = '5C242A23C4343ADD3F3BBDF265E74BAA28D97D565A7B2A7C2827A4C3C449C27
 # 7zr.exe is the official stand-alone 7-Zip extractor.
 $sevenZipUrl = 'https://www.7-zip.org/a/7zr.exe'
 $sevenZipSha256 = '256FECA8E274E5DA655E2A284FABAFD9F554365EB164862089DACD4E8276D282'
+# Inno Setup 6 compiles the installer (package.ps1). Installed for the current user only.
+$innoUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+$innoSha256 = 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C'
 
-$taskName = 'Visilant InSight-Gateway'
 $dcmtk = Join-Path $ToolsDirectory 'dcmtk'
 $magick = Join-Path $ToolsDirectory 'ImageMagick'
+$inno = Join-Path $ToolsDirectory 'InnoSetup'
 
 function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
 function Stop-Setup($text) {
@@ -77,18 +86,7 @@ if (-not $nodeVersion.StartsWith('22.')) {
 if ((& $nodeCommand.Source -p 'process.arch') -ne 'x64') { Stop-Setup 'This Node is 32-bit. Install the 64-bit Node 22.' }
 Write-Host "Windows x64, Git, Node $($nodeVersion): OK"
 
-# The task may be hidden from a non-administrator, so also look for the installed files.
-$installedTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-$installedFiles = Test-Path (Join-Path $env:ProgramFiles 'Visilant\InSight-Gateway\manifest.json')
-if ($installedTask -or $installedFiles) {
-    Step 'The gateway is already installed on this computer'
-    Write-Host 'Opening the setup wizard. Settings, accounts and queued images are kept.'
-    Write-Host 'To install a newer version, see "Update the gateway" in docs\windows-setup.md. Do not delete C:\ProgramData\Visilant.'
-    Start-Process 'http://127.0.0.1:8081'
-    exit 0
-}
-
-Step "DCMTK and ImageMagick in $ToolsDirectory"
+Step "DCMTK, ImageMagick and Inno Setup in $ToolsDirectory"
 New-Item -ItemType Directory -Path $ToolsDirectory -Force | Out-Null
 $download = Join-Path ([IO.Path]::GetTempPath()) ('visilant-setup-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $download | Out-Null
@@ -117,6 +115,17 @@ try {
         }
         Write-Host "ImageMagick installed in $magick"
     }
+    if (Test-Path (Join-Path $inno 'ISCC.exe')) {
+        Write-Host "Inno Setup already in $inno"
+    } else {
+        $innoInstaller = Join-Path $download 'innosetup.exe'
+        Get-Download $innoUrl $innoSha256 $innoInstaller
+        $process = Start-Process -FilePath $innoInstaller -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', ('/DIR="' + $inno + '"')) -Wait -PassThru
+        if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $inno 'ISCC.exe'))) {
+            Stop-Setup "Inno Setup could not be installed into $inno (exit code $($process.ExitCode)). Delete that folder and run this again."
+        }
+        Write-Host "Inno Setup installed in $inno"
+    }
 } finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue }
 Add-UserPath (Join-Path $dcmtk 'bin')
 Add-UserPath $magick
@@ -127,16 +136,25 @@ if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'npm ci failed. If the output mentions node-gyp, MSBuild or Visual Studio, the wrong Node is active: run "nvm use 22" and try again.'
 }
 
-Step 'Building the Windows bundle'
+Step 'Building the Windows bundle and installer'
 $output = Join-Path $root 'dist\windows'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'package.ps1') -DcmtkDirectory $dcmtk -ImageMagickDirectory $magick -OutputDirectory $output
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'package.ps1') -DcmtkDirectory $dcmtk -ImageMagickDirectory $magick -OutputDirectory $output -InnoSetupCompiler (Join-Path $inno 'ISCC.exe')
 if ($LASTEXITCODE -ne 0) { Stop-Setup 'Building the bundle failed. The message above says why; docs\windows-setup.md lists the common causes.' }
-$bundle = Get-ChildItem -LiteralPath $output -Directory -Filter 'InSight-Gateway-*' | Sort-Object Name | Select-Object -Last 1
-if (-not $bundle) { Stop-Setup "No bundle folder was found in $output." }
+$installer = Get-ChildItem -LiteralPath $output -File -Filter 'InSight-Gateway-Setup-*.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
+if (-not $installer) { Stop-Setup "No installer was found in $output." }
+if ($NoInstall) {
+    Write-Host ''
+    Write-Host ('Built ' + $installer.FullName + '. Not installed (-NoInstall).') -ForegroundColor Green
+    exit 0
+}
 
-Step 'Installing the gateway and opening the setup wizard'
-Write-Host 'Windows will ask for administrator permission. Click Yes.'
-& (Join-Path $bundle.FullName 'Gateway.cmd')
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Step 'Running the installer'
+Write-Host 'Windows will ask for administrator permission. Click Yes, then follow the installer.'
+$installerArgs = @('/NOCERTIFICATE')
+if ($CertificateFile) { $installerArgs = @('/CERTFILE="' + (Resolve-Path -LiteralPath $CertificateFile).Path + '"') }
+$process = Start-Process -FilePath $installer.FullName -ArgumentList $installerArgs -Wait -PassThru
+if ($process.ExitCode -ne 0) {
+    Stop-Setup "The installer did not finish (exit code $($process.ExitCode)). Its log is in C:\ProgramData\Visilant\logs and in %TEMP% (Setup Log *.txt)."
+}
 Write-Host ''
-Write-Host 'Done. Continue in the browser at http://127.0.0.1:8081 (also on the desktop as "Gateway Setup").' -ForegroundColor Green
+Write-Host 'Done. Gateway Setup is at http://127.0.0.1:8081 (also on the desktop as "Gateway Setup").' -ForegroundColor Green

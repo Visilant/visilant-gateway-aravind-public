@@ -14,7 +14,8 @@ let token,
     busy = false,
     checks = [],
     connections = [],
-    settings;
+    settings,
+    certificate;
 const esc = value =>
     String(value ?? '').replace(
         /[&<>"']/g,
@@ -25,16 +26,32 @@ function message(text) {
     notice.textContent = text;
     if (text) notice.scrollIntoView({ block: 'nearest' });
 }
-async function api(route, body) {
-    const response = await fetch('/api/' + route, {
+const { send, readJson, isUnreachable } = GatewayConnection;
+async function api(route, body, retried = false) {
+    const response = await send('/api/' + route, {
         method: body === undefined ? 'GET' : 'POST',
         headers: { 'content-type': 'application/json', 'x-setup-token': token },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const result = await response.json();
+    const result = await readJson(response);
+    // A restarted setup server issues a new session token and refuses the old one before
+    // doing anything. Take the new one and send once more, so nothing typed is lost to a reload.
+    if (response.status === 403 && body !== undefined && !retried) {
+        token = (await api('session')).token;
+        return api(route, body, true);
+    }
     if (!response.ok) throw new Error(result.error || 'This step could not finish. Please retry.');
     return result;
 }
+// One banner while setup is not answering; retried quietly until it answers again. The form on
+// screen is never redrawn by this, so anything typed stays.
+const reconnect = GatewayConnection.createReconnector({
+    probe: async () => {
+        token = (await api('session')).token;
+    },
+    onRestore: () => (state ? poll() : start()),
+    show: value => GatewayConnection.render(document.getElementById('connection'), value),
+});
 const field = (name, label, value, options = '') =>
     `<label>${label}<input name="${name}" value="${esc(value)}" ${options} ${state.configured ? 'disabled' : ''}></label>`;
 const action = (name, label, primary = false, disabled = false) =>
@@ -46,6 +63,23 @@ const rows = list =>
                 `<div class="row"><div><strong>${esc(c.name)}</strong><small>${esc(c.detail)}</small></div><span class="badge ${c.ok ? 'ok' : 'warn'}">${c.ok ? 'Ready' : 'Needs attention'}</span></div>`,
         )
         .join('');
+// Read only: the certificate is installed and changed only by the gateway installer.
+async function loadCertificate() {
+    try {
+        certificate = await api('certificate');
+    } catch {
+        certificate = undefined;
+    }
+}
+function certificateCard() {
+    if (!certificate) return '';
+    const c = certificate.certificate;
+    const date = c?.installed_at ? new Date(c.installed_at).toLocaleDateString() : '';
+    const body = c
+        ? `<p>Certificate <code>${esc(c.serial)}</code>, issued by Visilant, installed ${esc(date)}.</p>`
+        : '<p>No certificate installed. Phones with a QA or release app cannot connect. Run the gateway installer again with the certificate file Visilant sent.</p>';
+    return `<div class="panel"><strong>Secure phone connection</strong>${body}<small>To change the certificate, run the gateway installer again on this computer.</small></div>`;
+}
 function paint() {
     document.getElementById('steps').innerHTML = steps
         .map(
@@ -79,7 +113,7 @@ function paint() {
       <h3>Worklist & identifiers</h3><div class="grid">${field('mwl.requested_procedure_id', 'Procedure ID (optional)', c.mwl.requested_procedure_id, 'maxlength="16" placeholder="All procedures"')}${field('study_uid_root', 'Approved DICOM UID root', c.study_uid_root, 'required maxlength="40" placeholder="Visilant UID root"')}</div>
       <details><summary>Advanced settings · defaults are ready</summary><div class="grid">${field('mwl.modality', 'Modality filter (optional)', c.mwl.modality, 'maxlength="16" placeholder="All modalities"')}${field('mwl.scheduled_station_ae', 'Station filter (optional)', c.mwl.scheduled_station_ae, 'maxlength="16" placeholder="All stations"')}
       <label>After PACS accepts an image<select name="retention" ${state.configured ? 'disabled' : ''}><option value="KEEP" ${c.retention === 'KEEP' ? 'selected' : ''}>Keep the most recent sent images</option><option value="DELETE_ON_SENT" ${c.retention === 'DELETE_ON_SENT' ? 'selected' : ''}>Delete sent images</option></select></label>${field('retention_keep_count', 'Sent images to keep', c.retention_keep_count, 'required type="number" min="1"')}</div><p class="hint">Default: keep 10 sent images. Waiting images remain queued. Retry every 30 seconds. Storage stays in the gateway data folder.</p></details>
-      </form>${rows(connections)}<div class="actions">${action('save', state.configured ? 'Test connections again' : 'Save & test connections')}${action('next', 'Continue', true, !state.configured && (!connections.length || connections.some(c => !c.ok)))}</div>`;
+      </form>${certificateCard()}${rows(connections)}<div class="actions">${action('save', state.configured ? 'Test connections again' : 'Save & test connections')}${action('next', 'Continue', true, !state.configured && (!connections.length || connections.some(c => !c.ok)))}</div>`;
     }
     if (step === 2)
         screen.innerHTML =
@@ -173,7 +207,7 @@ function home() {
                     : 'Waiting for the gateway.',
             },
         ],
-    )}<div class="panel"><strong>Phone gateway address</strong>${state.addresses.map(a => `<code class="address">${esc(a)}</code>`).join('')}</div><div class="actions"><a class="button primary" href="http://127.0.0.1:${Number(state.config.listen_port)}/ui">Open gateway dashboard</a><a class="button" href="/api/support" download>Support report</a></div>`;
+    )}<div class="panel"><strong>Phone gateway address</strong>${state.addresses.map(a => `<code class="address">${esc(a)}</code>`).join('')}</div>${certificateCard()}<div class="actions"><a class="button primary" href="http://127.0.0.1:${Number(state.config.listen_port)}/ui">Open gateway dashboard</a><a class="button" href="/api/support" download>Support report</a></div>`;
 }
 function readHospital() {
     const form = document.getElementById('hospital');
@@ -199,7 +233,10 @@ async function run(fn) {
     try {
         await fn();
     } catch (error) {
-        message(error.message || 'Unable to connect. Please retry.');
+        if (isUnreachable(error)) {
+            reconnect.lost();
+            message(GatewayConnection.NOT_DONE);
+        } else message(error.message || 'Unable to connect. Please retry.');
     } finally {
         busy = false;
         screen.inert = false;
@@ -247,13 +284,15 @@ document.addEventListener('click', async event => {
                 if (!form.reportValidity()) return;
                 const data = Object.fromEntries(new FormData(form));
                 if (data.password !== data.confirm) throw new Error('The passwords do not match.');
-                await api('activate', {
+                const activated = await api('activate', {
                     email: data.email,
                     username: data.username,
                     password: data.password,
                 });
                 form.reset();
+                if (activated?.warning) message(activated.warning);
                 state = await api('status');
+                await loadCertificate();
                 step = 3;
                 busy = false;
                 paint();
@@ -308,10 +347,11 @@ document.addEventListener('change', event => {
         paint();
     });
 });
-(async () => {
+async function start() {
     try {
         token = (await api('session')).token;
         state = await api('status');
+        await loadCertificate();
         settings = state.configured
             ? state.config
             : state.config.centre_code && state.config.mwl.host
@@ -319,19 +359,29 @@ document.addEventListener('change', event => {
               : undefined;
         step = state.configured ? 3 : settings ? 1 : 0;
         paint();
-    } catch {
-        message('Unable to open setup. Start the gateway launcher and reload this page.');
+    } catch (error) {
+        if (isUnreachable(error)) reconnect.lost();
+        else message('Unable to open setup. Start the gateway launcher and reload this page.');
     }
-})();
-
-setInterval(async () => {
+}
+// Only the status screens are redrawn: steps with a form keep what the person typed.
+async function poll() {
     if (!state || busy || (!state.completed && step !== 3)) return;
     try {
         const latest = await api('status');
         if (busy || (!state.completed && step !== 3)) return;
         state = latest;
         paint();
-    } catch {
-        /* Keep saved progress; Check again offers an explicit retry. */
+    } catch (error) {
+        if (isUnreachable(error)) reconnect.lost();
+        /* Otherwise keep saved progress; Check again offers an explicit retry. */
     }
+}
+void start();
+setInterval(() => {
+    if (!reconnect.offline) void poll();
 }, 10000);
+window.addEventListener('online', () => reconnect.retryNow());
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reconnect.retryNow();
+});

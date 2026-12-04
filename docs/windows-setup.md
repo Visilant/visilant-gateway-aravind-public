@@ -7,8 +7,8 @@ You will:
 
 1. Install Git and Node 22.
 2. Clone this repository.
-3. Run one setup command. It downloads DCMTK and ImageMagick, builds the gateway, installs
-   it and opens the setup wizard.
+3. Run one setup command. It downloads DCMTK, ImageMagick and Inno Setup, builds the gateway
+   and its installer, and runs the installer, which opens the setup wizard.
 4. Fill in the wizard with your worklist and PACS details.
 5. Sign in on the phone and send a test screening.
 
@@ -81,13 +81,14 @@ What it does, in order. Each step prints a line starting with `==`:
 | Step | What happens |
 |---|---|
 | Checking this computer | Checks 64-bit Windows, Git and Node 22. If one is wrong it stops and says exactly what to do |
-| DCMTK and ImageMagick | Downloads them once into `C:\Tools\dcmtk` and `C:\Tools\ImageMagick`, checks that the files are the expected ones, and adds them to your `PATH` |
+| DCMTK, ImageMagick and Inno Setup | Downloads them once into `C:\Tools\dcmtk`, `C:\Tools\ImageMagick` and `C:\Tools\InnoSetup`, checks that the files are the expected ones, and adds DCMTK and ImageMagick to your `PATH` |
 | Installing dependencies | `npm ci` |
-| Building the Windows bundle | Builds a self-contained copy of the gateway in `dist\windows\` |
-| Installing the gateway | Windows asks for **administrator permission: click Yes**. The gateway is installed in `C:\Program Files\Visilant\InSight-Gateway`, set to start with Windows, and allowed through the firewall |
+| Building the Windows bundle and installer | Builds a self-contained copy of the gateway and `InSight-Gateway-Setup-<release>.exe` in `dist\windows\` |
+| Running the installer | Windows asks for **administrator permission: click Yes**, then click through the installer. The gateway is installed in `C:\Program Files\Visilant\InSight-Gateway`, set to start with Windows, and allowed through the firewall |
 
-At the end your browser opens the **setup wizard** at http://127.0.0.1:8081. There is also
-a **Gateway Setup** shortcut on the desktop.
+On the installer's last page, keep **Open Gateway Setup** ticked: your browser opens the
+**setup wizard** at http://127.0.0.1:8081. There is also a **Gateway Setup** shortcut on the
+desktop.
 
 If the command stops with a red message, fix what it says and run the same command again.
 Tools that were already downloaded are kept; `npm ci` and the bundle build run again.
@@ -169,7 +170,9 @@ failed images.
 | "Node 24... the gateway needs Node 22" | `nvm install 22`, `nvm use 22`, open a new window, run the setup command again |
 | `npm ci` prints `node-gyp`, `MSBuild` or "Visual Studio" | The wrong Node is active. Same fix as above |
 | "Could not download..." | Check the internet connection or proxy. Downloads are needed only once |
-| "Building the bundle failed", with a message such as `Build with Node 22.` or `Missing DCMTK bin\…` | See the table in [development.md](development.md#6-build-the-windows-bundle-by-hand) |
+| "Inno Setup could not be installed" | Delete `C:\Tools\InnoSetup` and run the setup command again |
+| The installer stops with a message before installing | It names what is in the way and what to do; nothing was changed. See [windows-gateway.md](windows-gateway.md#when-the-installer-refuses) |
+| "Building the bundle failed", with a message such as `Build with Node 22.` or `Missing DCMTK bin\…` | See the table in [development.md](development.md#6-build-the-windows-installer-by-hand) |
 | Administrator prompt was cancelled | Run the setup command again and click **Yes** |
 | Wizard page does not open | Open http://127.0.0.1:8081 yourself, or use the desktop shortcut |
 | Connection test fails | [troubleshooting.md](troubleshooting.md#connection-test-fails-in-the-setup-wizard) |
@@ -201,54 +204,36 @@ If the gateway does not come back, the reason (for example a misspelt setting na
 
 ## Update the gateway
 
-Running the setup command again on a computer where the gateway is installed **does not
-update it**. It only reopens the wizard, so that a working site is never overwritten by
-accident. To update an installed gateway, follow
-[troubleshooting.md](troubleshooting.md#updating-an-installed-gateway).
+Run the newer installer, `InSight-Gateway-Setup-<release>.exe`, on the gateway computer, or
+run the setup command again from an updated clone. The installer stops the gateway, replaces
+the program, and starts it again. Settings, accounts and images waiting to be sent are kept,
+and the wizard does not open again. See
+[windows-gateway.md](windows-gateway.md#update-repair-and-uninstall).
 
-## Remove a prior installation
+## Remove the gateway
 
-Use the cleanup script on the gateway's Windows computer. It checks the exact gateway
-folder, startup task, firewall rule and desktop shortcut before removing them. It refuses
-unrecognized installations, changed task/rule ownership, and linked directories. It does
-not remove source clones, `C:\Tools`, other Node processes or the parent Visilant program
-folder. Run it from the source checkout or the extracted bundle, outside the installed
-application folder.
+Open **Settings → Apps → Installed apps**, find **InSight-Gateway** and choose
+**Uninstall**. This removes the program, its startup task, firewall rules and shortcut, and
+**keeps all saved data** in `C:\ProgramData\Visilant`. Running the installer again later
+reinstalls over that data: same account, settings and waiting images.
 
-In **PowerShell as administrator**, preview first:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\uninstall.ps1
-```
-
-Add `-Apply` to remove the application and its Windows integration while **keeping all
-saved data**. This is not an upgrade path: while `C:\ProgramData\Visilant` still holds
-data, `Gateway.cmd` and the setup command refuse to install ("An incomplete installation
-was found"), and there is no supported way yet to reinstall over kept data. To change the
-code of an installed gateway, do not uninstall; follow
-[troubleshooting.md](troubleshooting.md#updating-an-installed-gateway).
-
-For a deliberately authorized **full reset of a test computer**, this permanently deletes
-settings, accounts, logs, diagnostic recordings under the data folder and unsent photographs:
+For a deliberately authorized **full reset of a test computer**, uninstall as above, then
+delete the saved data with the cleanup script. This permanently deletes settings, accounts,
+logs, diagnostic recordings under the data folder and unsent photographs. In **PowerShell as
+administrator**, from the source checkout:
 
 ```powershell
+# Preview first:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\uninstall.ps1 -PurgeData
 powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\uninstall.ps1 -Apply -PurgeData -DataDeletionConfirmation 'DELETE GATEWAY DATA'
 ```
 
-The same script has a **Git Bash** entry point. Open Git Bash as administrator and run:
-
-```bash
-bash windows/uninstall.sh
-bash windows/uninstall.sh --apply
-# Full reset only; erases unsent photographs too:
-bash windows/uninstall.sh --apply --purge-data --confirm-delete-data
-```
-
-With no `--apply`, Bash also previews only. It refuses to run on macOS, Linux or WSL;
-use Git Bash on the actual Windows gateway. From an extracted bundle, omit `windows/`
-or `windows\` from these commands. Custom storage, database or diagnostic paths outside
-`C:\ProgramData\Visilant` are left in place and must be reviewed separately by IT.
-After a full reset, run the setup command from Step 3 again.
+The same script has a **Git Bash** entry point, `bash windows/uninstall.sh --apply
+--purge-data --confirm-delete-data`; without `--apply` it previews only. It refuses to run
+on macOS, Linux or WSL. The script refuses linked folders and a task or firewall rule that
+is not the gateway's. Custom storage, database or diagnostic paths outside
+`C:\ProgramData\Visilant` are left in place and must be reviewed separately by IT. After a
+full reset, run the setup command from Step 3 again.
 
 ## Next
 

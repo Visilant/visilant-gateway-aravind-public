@@ -242,10 +242,10 @@ See [dicom-output.md](dicom-output.md#changing-the-dicom-output).
 doubling to 30 min) is `BACKOFF_BASE_MS` and `BACKOFF_CAP_MS` in
 `src/application/services/SyncWorker.ts`.
 
-## 6. Build the Windows bundle by hand
+## 6. Build the Windows installer by hand
 
-`windows\setup.ps1` builds the bundle and installs it in one go. To build only the ZIP,
-for example to send to a site:
+`windows\setup.ps1` builds the installer and runs it in one go. To build only, for example
+to send to a site:
 
 ```powershell
 npm.cmd ci
@@ -254,9 +254,14 @@ powershell.exe -NoProfile -File .\windows\package.ps1 `
   -ImageMagickDirectory C:\Tools\ImageMagick
 ```
 
-The output is `dist\windows\InSight-Gateway-<date>.zip` and a `.sha256` file. Build from a
-clean, committed tree: the bundle's `manifest.json` records the commit and whether the
-tree was dirty. If the script stops:
+It needs Inno Setup 6: `C:\Tools\InnoSetup\ISCC.exe` (where `setup.ps1` installs it),
+`C:\Program Files (x86)\Inno Setup 6\ISCC.exe`, or the path given with `-InnoSetupCompiler`.
+
+The output in `dist\windows\` is `InSight-Gateway-Setup-<release>.exe`, the
+`InSight-Gateway-<release>.zip`, and a `.sha256` file for each. A clean commit tagged
+`gateway-r<N>` builds release `r<N>`; anything else builds a development build named
+`dev-<commit>` (plus `-modified` with uncommitted changes, and the build time), which cannot
+replace a release. If the script stops:
 
 | Message | Cause | Fix |
 |---|---|---|
@@ -266,6 +271,9 @@ tree was dirty. If the script stops:
 | `ImageMagick could not read and convert a JPEG image.` | ImageMagick cannot find its modules | Use the portable build |
 | `Repository dependencies are missing.` | `npm ci` not run | Run `npm.cmd ci` first |
 | `Use the official Node Windows archive and retain its LICENSE alongside node.exe.` | `node.exe` without its `LICENSE` file | Install Node from the official installer or with nvm-windows |
+| `Inno Setup 6 is required.` | No `ISCC.exe` found | Run `windows\setup.ps1`, or install Inno Setup 6 and pass `-InnoSetupCompiler` |
+| `Tag "gateway-r…" is not a valid release tag.` / `This commit has several release tags` | A mistyped or duplicate tag | Delete the wrong tag (`git tag -d <tag>`) |
+| `Output already exists:` | This release was built before | Move or delete the old output |
 
 More about the bundle and the installer: [windows-gateway.md](windows-gateway.md).
 

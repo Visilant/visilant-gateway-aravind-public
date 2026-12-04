@@ -79,15 +79,30 @@
             this.status = status;
         }
     }
+    const { send, readJson, isUnreachable, UnreachableError, NOT_DONE } = GatewayConnection;
+    // Set when the current page could not load because the gateway did not answer, so it is
+    // drawn again once the gateway is back. A page that loaded is left alone, keeping anything
+    // typed into it.
+    let stale = false;
+    const reconnect = GatewayConnection.createReconnector({
+        probe: async () => {
+            healthCache = await readJson(await send('/health', { cache: 'no-store' }));
+            account();
+        },
+        onRestore: () => {
+            if (stale) return render(false);
+        },
+        show: value => GatewayConnection.render(document.getElementById('connection'), value),
+    });
     async function request(path, init = {}, retry = true) {
         const authVersion = sessionVersion;
         const headers = new Headers(init.headers);
         if (session.get('token')) headers.set('Authorization', `Bearer ${session.get('token')}`);
         if (init.body && !(init.body instanceof FormData))
             headers.set('Content-Type', 'application/json');
-        const response = await fetch(path, { ...init, headers, cache: 'no-store' });
+        const response = await send(path, { ...init, headers, cache: 'no-store' });
         if (response.status === 401 && retry && session.get('refresh_token')) {
-            refreshing ??= fetch('/refresh', {
+            refreshing ??= send('/refresh', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ refresh_token: session.get('refresh_token') }),
@@ -95,7 +110,7 @@
             })
                 .then(async r => {
                     if (!r.ok) throw new ApiError('Sign in again', 401);
-                    const data = (await r.json()).data;
+                    const data = (await readJson(r)).data;
                     if (authVersion !== sessionVersion) throw new ApiError('Sign in again', 401);
                     session.save(data);
                 })
@@ -114,7 +129,7 @@
             throw new ApiError('Sign in again', 401);
         }
         if (!response.ok && path !== '/health') {
-            const body = await response.json().catch(() => ({}));
+            const body = await readJson(response);
             throw new ApiError(
                 body.error || `Request failed (${response.status})`,
                 response.status,
@@ -123,13 +138,19 @@
         return response;
     }
     async function api(path, init) {
-        const body = await (await request(path, init)).json();
+        const body = await readJson(await request(path, init));
         return Object.hasOwn(body, 'data') ? body.data : body;
     }
     async function blob(path) {
         const response = await request(path);
+        let value;
+        try {
+            value = await response.blob();
+        } catch {
+            throw new UnreachableError();
+        }
         return {
-            blob: await response.blob(),
+            blob: value,
             filename:
                 /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] ||
                 'download',
@@ -184,6 +205,8 @@
             `<b>${esc(session.get('email'))}</b>${esc(healthCache?.centre_code || '—')} · signed in ${esc(time(session.get('signed_in_at')))}`;
     }
     function signin(message = '') {
+        // Reconnecting must not redraw the form over what is being typed.
+        stale = false;
         cleanup();
         account();
         root.innerHTML = `<form class="login" id="signin"><h1>Sign in</h1><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button><p class="error" role="alert">${esc(message)}</p></form>`;
@@ -211,18 +234,24 @@
         try {
             const html = await views[name](rest, version);
             if (version !== routeVersion) return;
+            stale = false;
             root.innerHTML =
                 (notice ? `<p class="notice" role="status">${esc(notice)}</p>` : '') + html;
             if (!timer && ['queue', 'health', 'device'].includes(name))
                 timer = setInterval(
                     () => {
-                        void render(false);
+                        // While the gateway is not answering, the reconnect banner retries.
+                        if (!reconnect.offline) void render(false);
                     },
                     name === 'device' ? 5000 : 15000,
                 );
         } catch (err) {
             if (version !== routeVersion) return;
-            if (err.status === 401) signin();
+            if (isUnreachable(err)) {
+                stale = true;
+                reconnect.lost();
+                if (navigate) root.innerHTML = '<p class="muted">Waiting for the gateway…</p>';
+            } else if (err.status === 401) signin();
             else root.innerHTML = `<p class="error" role="alert">${esc(err.message)}</p>`;
         }
     }
@@ -351,12 +380,28 @@
             : '—';
     const segmentLink = id =>
         `<a class="mono" href="#/diagnostics/segments/${esc(pathId(id))}">${esc(id)}</a>`;
+    // The HTTPS certificate row: read only. It is changed by running the gateway installer again.
+    const tlsRow = tls =>
+        tls
+            ? `<h2>HTTPS certificate</h2>${kv([
+                  ['HTTPS', tls.enabled ? `on, port ${tls.port}` : 'off'],
+                  ['Serial', tls.certificate?.serial ?? '—'],
+                  ['SHA-256', tls.certificate?.sha256 ?? '—'],
+                  [
+                      'Installed',
+                      tls.certificate?.installed_at ? date(tls.certificate.installed_at) : '—',
+                  ],
+              ])}<p class="muted">To change it, run the gateway installer again on the gateway computer.</p>`
+            : '';
     views.diagnostics = async rest => {
         if (rest[0] === 'worklist') return worklistDiagnostics();
         if (!rest.length) {
-            const result = await api('/diagnostics'),
+            const [result, tls] = await Promise.all([
+                    api('/diagnostics'),
+                    api('/system/tls').catch(() => null),
+                ]),
                 recording = result.recording;
-            return `<h1>Diagnostics</h1><p><a href="#/diagnostics/worklist">Explain this worklist</a> — find out why an order is missing.</p><div class="toolbar"><span>${esc(recording.enabled ? `Recording on at ${recording.directory}` : 'Recording off')}</span>${recording.locked_by === 'env' ? '<span class="muted">Controlled by GATEWAY_DIAGNOSTICS_DIR on this process</span>' : `<button data-action="recording" data-enabled="${esc(!recording.enabled)}">${esc(recording.enabled ? 'Turn off' : 'Turn on')}</button>`}</div>
+            return `<h1>Diagnostics</h1><p><a href="#/diagnostics/worklist">Explain this worklist</a> — find out why an order is missing.</p>${tlsRow(tls)}<div class="toolbar"><span>${esc(recording.enabled ? `Recording on at ${recording.directory}` : 'Recording off')}</span>${recording.locked_by === 'env' ? '<span class="muted">Controlled by GATEWAY_DIAGNOSTICS_DIR on this process</span>' : `<button data-action="recording" data-enabled="${esc(!recording.enabled)}">${esc(recording.enabled ? 'Turn off' : 'Turn on')}</button>`}</div>
         <table class="rows"><thead><tr><th>Segment</th><th>Status</th><th>Started</th><th class="num">Bytes</th><th class="num">Dropped</th><th></th></tr></thead><tbody>${result.segments.map(segment => `<tr><td>${segmentLink(segment.id)}</td><td>${esc(segment.active ? 'recording' : segment.status)}</td><td>${esc(date(segment.started_at))}</td><td class="num">${esc(fmtBytes(segment.bytes))}</td><td class="num">${esc(segment.dropped_events)}</td><td><button data-action="archive" data-id="${esc(segment.id)}">Download</button></td></tr>`).join('')}</tbody></table>${result.segments.length ? '' : '<p class="muted">No recorded segments.</p>'}`;
         }
         if (rest.length === 2 && rest[0] === 'segments') {
@@ -621,7 +666,11 @@
             notice = 'Filters saved. Refresh the phone to use them.';
             await render(false);
         } catch (error) {
-            if (version === routeVersion) form.querySelector('.error').textContent = error.message;
+            if (isUnreachable(error)) reconnect.lost();
+            if (version === routeVersion)
+                form.querySelector('.error').textContent = isUnreachable(error)
+                    ? NOT_DONE
+                    : error.message;
         } finally {
             button.disabled = false;
         }
@@ -732,6 +781,8 @@
                     if (tags.status === 'fulfilled') item.tags = tags.value;
                     if (preview.status === 'fulfilled') item.preview = preview.value.blob;
                     const failures = [tags, preview].filter(result => result.status === 'rejected');
+                    const lost = failures.find(result => isUnreachable(result.reason));
+                    if (lost) throw lost.reason;
                     if (failures.some(result => result.reason.status === 401))
                         throw new ApiError('Sign in again', 401);
                     item.missing = failures.some(result => result.reason.status === 404);
@@ -783,7 +834,7 @@
         button.disabled = true;
         try {
             const fields = new FormData(form);
-            const response = await fetch('/signin', {
+            const response = await send('/signin', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -798,11 +849,13 @@
                     response.status,
                 );
             sessionVersion++;
-            session.save((await response.json()).data);
+            session.save((await readJson(response)).data);
             sessionStorage.setItem('signed_in_at', new Date().toISOString());
             void render();
         } catch (err) {
-            form.querySelector('.error').textContent = err.message;
+            // Not answering: the banner says so and retries; what was typed stays.
+            form.querySelector('.error').textContent = isUnreachable(err) ? NOT_DONE : err.message;
+            if (isUnreachable(err)) reconnect.lost();
             button.disabled = false;
         }
     });
@@ -954,6 +1007,13 @@
                 p.className = 'error';
                 p.setAttribute('role', 'alert');
                 p.textContent = err.message;
+                if (isUnreachable(err)) {
+                    reconnect.lost();
+                    // One note however often it is pressed; the banner says the rest.
+                    root.querySelector('.not-done')?.remove();
+                    p.className = 'error not-done';
+                    p.textContent = NOT_DONE;
+                }
                 root.prepend(p);
             }
         } finally {
@@ -964,12 +1024,19 @@
         void render();
     });
     window.addEventListener('pagehide', () => clearInspection());
-    fetch('/health', { cache: 'no-store' })
-        .then(r => r.json())
+    window.addEventListener('online', () => reconnect.retryNow());
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reconnect.retryNow();
+    });
+    send('/health', { cache: 'no-store' })
+        .then(readJson)
         .then(value => {
             healthCache = value;
             account();
         })
-        .catch(() => {});
+        .catch(error => {
+            // Signed out, nothing else asks the gateway, so say here that it is not answering.
+            if (isUnreachable(error)) reconnect.lost();
+        });
     void render();
 })();
