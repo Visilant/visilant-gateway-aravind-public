@@ -45,7 +45,7 @@ side, not from a specification.
 |---|---|---|---|
 | Worklist (MWL) | Freedom HIS worklist | `FREEDOM_MWL` | 1090 |
 | Image archive (PACS) | dcm4chee-based archive | `DCM4CHEE` | 11112 |
-| Gateway (calling AE for both) | Visilant Gateway | `VISILANT` | HTTP 8080 for the phone |
+| Gateway (calling AE for both) | Visilant Gateway | `VISILANT` | HTTPS 8443 for the phone (HTTP 8080 before HTTPS is set up) |
 
 Other settings:
 

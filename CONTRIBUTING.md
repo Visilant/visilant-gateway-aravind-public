@@ -85,8 +85,10 @@ start-up, and the process refuses to start if it is wrong.
 
 ## Contract with the capture app
 
-The capture app is not in this repository, but it depends on the HTTP API
-([docs/api.md](docs/api.md)) and on the AI result format (`src/domain/assessment.ts`).
+The capture app is not part of the gateway and is not published with it, but it depends on
+the HTTP API ([docs/api.md](docs/api.md)) and on the AI result format
+(`src/domain/assessment.ts`). Where the app's code sits next to the gateway, change both in the
+same change and run the app's contract tests.
 
 - The gateway rejects unknown keys. A new field that the phone sends must first be added
   to the gateway, as optional, and deployed before any phone sends it.

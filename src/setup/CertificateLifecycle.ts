@@ -135,9 +135,10 @@ export class CertificateLifecycle {
     }
 }
 
-// After Gateway Setup's Activate turns HTTPS on, the firewall rule for the HTTPS port is synced
-// the way the startup task does it. Only for an installed gateway (managed startup). Resolves
-// to a sentence for the person when it failed, or null.
+// After Gateway Setup's Activate turns HTTPS on, or a rollback turns it off, the firewall rules
+// are synced the way the startup task does it: the HTTPS rule while HTTPS is on, the HTTP rule
+// while it is off. Only for an installed gateway (managed startup). Resolves to a sentence for
+// the person when it failed, or null.
 export function syncHttpsFirewall(logger: Pick<Logger, 'warn'>): Promise<string | null> {
     if (process.env.GATEWAY_MANAGED_STARTUP !== '1' || process.platform !== 'win32')
         return Promise.resolve(null);
@@ -154,7 +155,7 @@ export function syncHttpsFirewall(logger: Pick<Logger, 'warn'>): Promise<string 
             (error, _stdout, stderr) => {
                 if (!error) return resolve(null);
                 logger.warn(
-                    `HTTPS firewall rule not synced (exit ${(error as { code?: unknown }).code ?? 'unknown'}): ${String(stderr).slice(0, 300)}`,
+                    `Firewall rules not synced (exit ${(error as { code?: unknown }).code ?? 'unknown'}): ${String(stderr).slice(0, 300)}`,
                 );
                 resolve(warning);
             },

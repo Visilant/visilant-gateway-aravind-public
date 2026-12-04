@@ -11,22 +11,20 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 & icacls.exe $logDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the gateway log folder. Preserve the data folder and contact the administrator.' }
 $env:GATEWAY_LOG_DIR = $logDir
-# Keep the firewall rule on the port saved by the setup wizard. The installer creates it
-# for 8080 before the wizard runs, so a different port is applied here at the next start.
+# Keep the firewall rules on the ports saved by the setup wizard: the HTTP rule while HTTPS is
+# off, the HTTPS rule while it is on. The installer creates the HTTP rule for 8080 before the
+# wizard runs, so a different port is applied here at the next start.
 # A firewall problem must never stop the gateway: record it and continue.
 $firewallScript = Join-Path $PSScriptRoot 'firewall.ps1'
 if (Test-Path -LiteralPath $firewallScript) {
     try {
         . $firewallScript
-        $firewallPort = Get-GatewayListenPort -DataFolder $env:GATEWAY_SETUP_DIR
-        $firewallResult = Set-GatewayFirewallRule -RuleName 'Visilant InSight-Gateway' -Program (Join-Path $PSScriptRoot 'runtime\node.exe') -Port $firewallPort
-        if ($firewallResult -ne 'correct') {
-            Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' Firewall rule ' + $firewallResult + ' for TCP port ' + $firewallPort + ' from the local subnet.') -ErrorAction SilentlyContinue
+        $rules = Sync-GatewayFirewallRules -DataFolder $env:GATEWAY_SETUP_DIR -Program (Join-Path $PSScriptRoot 'runtime\node.exe') -HttpRuleName 'Visilant InSight-Gateway' -HttpsRuleName 'Visilant InSight-Gateway HTTPS'
+        if ($rules.Http -ne 'correct' -and $rules.Http -ne 'absent') {
+            Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' HTTP firewall rule ' + $rules.Http + ' for TCP port ' + $rules.HttpPort + ' from the local subnet.') -ErrorAction SilentlyContinue
         }
-        $httpsPort = Get-GatewayHttpsPort -DataFolder $env:GATEWAY_SETUP_DIR
-        $httpsResult = Sync-GatewayHttpsFirewallRule -RuleName 'Visilant InSight-Gateway HTTPS' -Program (Join-Path $PSScriptRoot 'runtime\node.exe') -Port $httpsPort
-        if ($httpsResult -ne 'correct' -and $httpsResult -ne 'absent') {
-            Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' HTTPS firewall rule ' + $httpsResult + ' for TCP port ' + $httpsPort + ' from the local subnet.') -ErrorAction SilentlyContinue
+        if ($rules.Https -ne 'correct' -and $rules.Https -ne 'absent') {
+            Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' HTTPS firewall rule ' + $rules.Https + ' for TCP port ' + $rules.HttpsPort + ' from the local subnet.') -ErrorAction SilentlyContinue
         }
     } catch {
         Add-Content -LiteralPath (Join-Path $logDir 'firewall.log') -Value ((Get-Date).ToString('o') + ' Firewall rule could not be checked: ' + $_.Exception.Message + ' Phones may be blocked. Run the installer again to repair it.') -ErrorAction SilentlyContinue

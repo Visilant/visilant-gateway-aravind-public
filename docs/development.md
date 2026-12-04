@@ -259,7 +259,8 @@ It needs Inno Setup 6: `C:\Tools\InnoSetup\ISCC.exe` (where `setup.ps1` installs
 
 The output in `dist\windows\` is `InSight-Gateway-Setup-<release>.exe`, the
 `InSight-Gateway-<release>.zip`, and a `.sha256` file for each. A clean commit tagged
-`gateway-r<N>` builds release `r<N>`; anything else builds a development build named
+`gateway-v0-YYYY.MM.DD` (the release date, `-2` to `-9` added for a later release that day) builds
+release `v0-YYYY.MM.DD`; anything else builds a development build named
 `dev-<commit>` (plus `-modified` with uncommitted changes, and the build time), which cannot
 replace a release. If the script stops:
 
@@ -272,7 +273,7 @@ replace a release. If the script stops:
 | `Repository dependencies are missing.` | `npm ci` not run | Run `npm.cmd ci` first |
 | `Use the official Node Windows archive and retain its LICENSE alongside node.exe.` | `node.exe` without its `LICENSE` file | Install Node from the official installer or with nvm-windows |
 | `Inno Setup 6 is required.` | No `ISCC.exe` found | Run `windows\setup.ps1`, or install Inno Setup 6 and pass `-InnoSetupCompiler` |
-| `Tag "gateway-r…" is not a valid release tag.` / `This commit has several release tags` | A mistyped or duplicate tag | Delete the wrong tag (`git tag -d <tag>`) |
+| `Tag "gateway-…" is not a valid release tag.` / `This commit has several release tags` | A mistyped or duplicate tag, an impossible date, or an old `gateway-r<N>` tag | Delete the wrong tag (`git tag -d <tag>`) |
 | `Output already exists:` | This release was built before | Move or delete the old output |
 
 More about the bundle and the installer: [windows-gateway.md](windows-gateway.md).

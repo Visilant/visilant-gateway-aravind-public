@@ -1,8 +1,10 @@
 # Release identity of a gateway build, and whether it may replace what a computer has.
 # Dot-sourced by package.ps1 and by the installer's steps. Runs on Windows PowerShell 5.1.
 #
-# A release is a git tag gateway-r<N> on the built commit, N a counter that only goes up.
-# People see "r<N> (<commit>)"; Windows compares N.0.0, so N is at most 65535.
+# A release is a git tag gateway-v0-YYYY.MM.DD on the built commit, the release date; a later
+# release the same day adds -2 to -9 (gateway-v0-2026.12.05-2). v0 is this repository's project.
+# People see "v0-2026.12.05 (<commit>)". Number is YYYYMMDD and the same-day count (1 to 9), so
+# a later release always has a larger number; Windows compares Version, YYYY.MM.DD.count.
 # Any other build (no release tag, or uncommitted changes) is a development build, number 0.
 
 function Get-GatewayRelease {
@@ -14,28 +16,37 @@ function Get-GatewayRelease {
     if ($Commit -notmatch '^[0-9a-f]{40}$') { throw ('Expected a full 40-character commit id, got "' + $Commit + '".') }
     $short = $Commit.Substring(0, 7)
     $releaseTags = @()
+    $parsed = $null
     foreach ($tag in @($Tags)) {
-        if (-not $tag.StartsWith('gateway-r')) { continue }
-        $valid = $tag -match '^gateway-r([1-9][0-9]{0,4})$'
-        if (-not $valid -or [int]$Matches[1] -gt 65535) {
-            throw ('Tag "' + $tag + '" is not a valid release tag. Use gateway-r<N>, N from 1 to 65535 without leading zeros. Delete or fix the tag.')
+        # gateway-r<N> was the earlier scheme: refused, so an old habit is not silently a dev build.
+        if (-not ($tag.StartsWith('gateway-v') -or $tag -match '^gateway-r[0-9]')) { continue }
+        $date = [datetime]::MinValue
+        $valid = $tag -match '^gateway-v0-([0-9]{4}\.[0-9]{2}\.[0-9]{2})(?:-([2-9]))?$' -and
+            [datetime]::TryParseExact($Matches[1], 'yyyy.MM.dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$date)
+        if (-not $valid) {
+            throw ('Tag "' + $tag + '" is not a valid release tag. Use gateway-v0-YYYY.MM.DD, the release date, and add -2 to -9 for a later release the same day. Delete or fix the tag.')
         }
+        $count = 1
+        if ($Matches[2]) { $count = [int]$Matches[2] }
+        $parsed = [pscustomobject]@{ Tag = $tag; Date = $date; Count = $count }
         $releaseTags += $tag
     }
     if ($releaseTags.Count -gt 1) {
         throw ('This commit has several release tags: ' + ($releaseTags -join ', ') + '. Keep one and delete the others.')
     }
     if ($releaseTags.Count -eq 1 -and -not $Dirty) {
-        $number = [int]$releaseTags[0].Substring('gateway-r'.Length)
+        $name = $parsed.Tag.Substring('gateway-'.Length)
+        $d = $parsed.Date
         return [pscustomobject]@{
-            Name = 'r' + $number; Number = $number; IsRelease = $true
-            Commit = $short; BuildId = 'r' + $number + ' (' + $short + ')'
+            Name = $name; Number = ([int]$d.ToString('yyyyMMdd')) * 10 + $parsed.Count; IsRelease = $true
+            Version = '' + $d.Year + '.' + $d.Month + '.' + $d.Day + '.' + $parsed.Count
+            Commit = $short; BuildId = $name + ' (' + $short + ')'
         }
     }
     $name = 'dev-' + $short
     $buildId = $name
     if ($Dirty) { $name += '-modified'; $buildId += ' (modified)' }
-    return [pscustomobject]@{ Name = $name; Number = 0; IsRelease = $false; Commit = $short; BuildId = $buildId }
+    return [pscustomobject]@{ Name = $name; Number = 0; Version = '0.0.0.0'; IsRelease = $false; Commit = $short; BuildId = $buildId }
 }
 
 # Reads the release identity of the repository's HEAD.

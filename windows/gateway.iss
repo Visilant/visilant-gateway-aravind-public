@@ -1,6 +1,6 @@
 ; Visilant InSight-Gateway installer for Windows x64. package.ps1 compiles it from the staged bundle:
 ;
-;   ISCC.exe /DAppRelease=r3 /DAppNumber=3 /DAppIsRelease=1 /DAppCommit=a1b2c3d
+;   ISCC.exe /DAppRelease=v0-2026.12.05 /DAppNumber=202612051 /DAppVersion=2026.12.5.1 /DAppIsRelease=1 /DAppCommit=a1b2c3d
 ;            /DStage=<bundle folder> /DOutputDir=<output folder> /DOutputName=<file name>
 ;            /DCertificateSentences=<include printed by certificate-tool sentences> gateway.iss
 ;
@@ -21,7 +21,7 @@
 ; installer could not confirm the new certificate within 3 minutes.
 
 #ifndef AppRelease
-  #error Compile with package.ps1, which passes AppRelease, AppNumber, AppIsRelease, AppCommit, Stage, OutputDir, OutputName and CertificateSentences.
+  #error Compile with package.ps1, which passes AppRelease, AppNumber, AppVersion, AppIsRelease, AppCommit, Stage, OutputDir, OutputName and CertificateSentences.
 #endif
 #ifndef CertificateSentences
   #error Compile with package.ps1, which passes CertificateSentences.
@@ -33,17 +33,17 @@
 ; Never change the AppId: Windows recognises an installed gateway, for updates, by it.
 AppId={{0EC40DB0-60A9-4705-8926-8C730D8F18F4}
 AppName=Visilant InSight-Gateway
-AppVersion={#AppNumber}.0.0
+AppVersion={#AppVersion}
 ; No version on the installer's own pages and messages: the release is shown at the end (finish
 ; page), in Windows' installed apps list, the status page and the support report.
 AppVerName=Visilant InSight-Gateway
 AppPublisher=Visilant
-VersionInfoVersion={#AppNumber}.0.0.0
+VersionInfoVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppRelease} ({#AppCommit})
 VersionInfoCompany=Visilant
 VersionInfoDescription=Visilant InSight-Gateway Setup
 VersionInfoCopyright=Copyright (c) 2026 Visilant
-; Windows' installed apps list it as "InSight-Gateway r3", publisher Visilant, with the Visilant icon.
+; Windows' installed apps list it as "InSight-Gateway v0-2026.12.05", publisher Visilant, with the Visilant icon.
 UninstallDisplayName=InSight-Gateway {#AppRelease}
 UninstallDisplayIcon={app}\visilant.ico
 DefaultDirName={commonpf64}\Visilant\InSight-Gateway

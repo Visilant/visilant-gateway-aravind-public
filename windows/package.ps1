@@ -13,7 +13,7 @@ Set-Location $root
 . (Join-Path $PSScriptRoot 'release.ps1')
 $release = Get-GatewayReleaseFromGit -RepositoryPath $root
 if ($release.IsRelease) { Write-Host ('Building release ' + $release.BuildId) }
-else { Write-Host ('Building development build ' + $release.BuildId + '. Tag the commit gateway-r<N> to build a release.') }
+else { Write-Host ('Building development build ' + $release.BuildId + '. Tag the commit gateway-v0-YYYY.MM.DD to build a release.') }
 # Inno Setup 6 compiles the installer. Found before the long build, so a missing compiler
 # fails fast.
 if (-not $InnoSetupCompiler) {
@@ -120,7 +120,7 @@ if ($release.IsRelease) { $isRelease = '1' }
 $outputParent = Split-Path $bundle -Parent
 $installerName = 'InSight-Gateway-Setup-' + $release.Name
 if (-not $release.IsRelease) { $installerName += '-' + $stamp }
-& $InnoSetupCompiler /Q ('/DAppRelease=' + $release.Name) ('/DAppNumber=' + $release.Number) ('/DAppIsRelease=' + $isRelease) ('/DAppCommit=' + $release.Commit) ('/DStage=' + $bundle) ('/DOutputDir=' + $outputParent) ('/DOutputName=' + $installerName) ('/DCertificateSentences=' + $sentences) (Join-Path $PSScriptRoot 'gateway.iss')
+& $InnoSetupCompiler /Q ('/DAppRelease=' + $release.Name) ('/DAppNumber=' + $release.Number) ('/DAppVersion=' + $release.Version) ('/DAppIsRelease=' + $isRelease) ('/DAppCommit=' + $release.Commit) ('/DStage=' + $bundle) ('/DOutputDir=' + $outputParent) ('/DOutputName=' + $installerName) ('/DCertificateSentences=' + $sentences) (Join-Path $PSScriptRoot 'gateway.iss')
 $compiled = $LASTEXITCODE
 Remove-Item -LiteralPath $sentences -Force -ErrorAction SilentlyContinue
 if ($compiled -ne 0) { throw 'Inno Setup could not compile the installer. Run ISCC.exe without /Q to see the error.' }

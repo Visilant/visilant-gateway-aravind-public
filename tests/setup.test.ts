@@ -170,6 +170,20 @@ test('with HTTPS on, the computer checks fail until the certificate files are in
     ).toBe(false);
 });
 
+test('without the Visilant root, Activate refuses with root_missing and starts nothing', async () => {
+    const start = jest.fn();
+    const setup = new SetupService(directory, logger, start, 'bridge-test-token', undefined, true);
+    jest.spyOn(setup, 'computerChecks').mockResolvedValue([]);
+    jest.spyOn(setup, 'connectionChecks').mockResolvedValue([]);
+    await setup.initialize();
+    await setup.saveDraft(config());
+    await expect(setup.activate(account)).rejects.toThrow(
+        "The gateway's copy of the Visilant root is missing or changed. Run the gateway installer again.",
+    );
+    expect(start).not.toHaveBeenCalled();
+    await expect(fs.access(setup.configPath)).rejects.toThrow();
+});
+
 test('saved draft survives restart, activation hashes password and never overwrites configured state', async () => {
     const first = service();
     await first.setup.initialize();

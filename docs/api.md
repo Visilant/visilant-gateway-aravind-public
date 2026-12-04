@@ -1,7 +1,9 @@
 # Gateway HTTP API
 
-The local app talks to the gateway over HTTP on `listen_port`, and over HTTPS on
-`https.port` when an `https` block is configured ([configuration.md](configuration.md#https)).
+The local app talks to the gateway over HTTPS on `https.port` when an `https` block is configured
+([configuration.md](configuration.md#https)); plain HTTP on `listen_port` then answers only on the
+gateway computer itself (`127.0.0.1`). Without an `https` block, the app uses plain HTTP on
+`listen_port`.
 All endpoints except `/health`, `/signin`,
 `/refresh`, `POST /telemetry/events` (token optional, see [Telemetry](#telemetry)) and the
 static operator page `/ui` require `Authorization: Bearer <token>`.

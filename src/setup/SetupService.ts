@@ -22,7 +22,7 @@ import { ToolMissingError, describeFailure } from '../infrastructure/dicom/Dicom
 import type { Logger } from '../infrastructure/logger';
 import { safeErrorDetail } from './safe-error';
 import { atomicJson } from '../infrastructure/storage/atomic-json';
-import { notServedSentence } from '../certificate/codes';
+import { CERTIFICATE_SENTENCES, notServedSentence } from '../certificate/codes';
 import { DEFAULT_HTTPS_PORT } from '../certificate/CertificateInstaller';
 import {
     CertificateLifecycle,
@@ -177,6 +177,9 @@ export class SetupService {
         private readonly gatewayToken: string,
         // The HTTPS certificate install flow (the launcher passes it; tests may leave it out).
         private readonly certificates?: CertificateLifecycle,
+        // The launcher could not load the Visilant root: certificates cannot be checked, so
+        // Activate refuses instead of setting the site up without HTTPS.
+        private readonly rootMissing = false,
     ) {
         this.configPath = path.join(directory, 'config.json');
         this.statePath = path.join(directory, 'setup-state.json');
@@ -201,6 +204,11 @@ export class SetupService {
         const outcome = await this.certificates!.verify(this.config!.listen_port);
         // A rollback rewrote config.json.
         this.config = loadConfig(this.configPath);
+        // Back on HTTP only: the HTTP firewall rule, removed while HTTPS was on, comes back.
+        if (!outcome.ok) {
+            const warning = await syncHttpsFirewall(this.logger);
+            if (warning) this.logger.warn(`After the certificate rollback: ${warning}`);
+        }
         return outcome;
     }
     // Resolves when the certificate check started at launch has finished (tests).
@@ -410,6 +418,7 @@ export class SetupService {
             this.editable();
             const draft = this.state.draft;
             if (!draft) throw new Error('Save the hospital details first.');
+            if (this.rootMissing) throw new Error(CERTIFICATE_SENTENCES.root_missing);
             // A certificate the installer staged before setup becomes the https block.
             const staged = this.certificates
                 ? await this.certificates.installer.stagedPair()

@@ -1,5 +1,5 @@
-# Shared firewall rule logic. Dot-sourced by install.ps1 (install and re-run) and by
-# run.ps1 (every start), so the rule always follows the port saved in config.json.
+# Shared firewall rule logic. Dot-sourced by install.ps1 (install and re-run), install-steps.ps1,
+# firewall-sync.ps1 and run.ps1 (every start), so the rules always follow config.json.
 # Must run elevated. Defines functions only; it has no side effects when loaded.
 
 function Get-GatewayListenPort {
@@ -38,7 +38,32 @@ function Get-GatewayHttpsPort {
     return $port
 }
 
-# Keeps the HTTPS rule on the HTTPS port, or removes it when HTTPS is off (Port 0).
+# Both rules, from config.json. With HTTPS on, phones use only HTTPS and the gateway answers
+# plain HTTP on this computer only, so the HTTP rule is removed; with HTTPS off, the HTTP rule
+# is kept and the HTTPS rule removed.
+# Returns { HttpPort, Http, HttpsPort, Https }, each result as Sync-GatewayHttpsFirewallRule's.
+function Sync-GatewayFirewallRules {
+    param(
+        [Parameter(Mandatory=$true)][string]$DataFolder,
+        [Parameter(Mandatory=$true)][string]$Program,
+        [Parameter(Mandatory=$true)][string]$HttpRuleName,
+        [Parameter(Mandatory=$true)][string]$HttpsRuleName
+    )
+    $httpsPort = Get-GatewayHttpsPort -DataFolder $DataFolder
+    $httpPort = 0
+    if ($httpsPort -eq 0) { $httpPort = Get-GatewayListenPort -DataFolder $DataFolder }
+    # The rule that opens comes first, so a failure never leaves phones with neither rule.
+    if ($httpsPort -ne 0) {
+        $https = Sync-GatewayHttpsFirewallRule -RuleName $HttpsRuleName -Program $Program -Port $httpsPort
+        $http = Sync-GatewayHttpsFirewallRule -RuleName $HttpRuleName -Program $Program -Port $httpPort
+    } else {
+        $http = Sync-GatewayHttpsFirewallRule -RuleName $HttpRuleName -Program $Program -Port $httpPort
+        $https = Sync-GatewayHttpsFirewallRule -RuleName $HttpsRuleName -Program $Program -Port $httpsPort
+    }
+    return [pscustomobject]@{ HttpPort = $httpPort; Http = $http; HttpsPort = $httpsPort; Https = $https }
+}
+
+# Keeps one rule on a port, or removes it when Port is 0. Used for the HTTP and HTTPS rules.
 # Returns 'correct', 'created', 'replaced', 'removed' or 'absent'.
 function Sync-GatewayHttpsFirewallRule {
     param(

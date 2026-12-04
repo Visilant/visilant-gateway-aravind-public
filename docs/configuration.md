@@ -29,7 +29,7 @@ and use `"scheduled_station_ae": "VISILANT"`. See [development.md](development.m
 | `mwl` | Required DICOM worklist connection. |
 | `store` | Required DICOM archive connection. |
 | `telemetry` | Optional; off when absent. See [Telemetry](#telemetry). |
-| `https` | Optional; serve HTTPS to the phones as well. Plain HTTP only when absent. See [HTTPS](#https). |
+| `https` | Optional; serve HTTPS to the phones. Plain HTTP on the network only when absent. See [HTTPS](#https). |
 
 Each DICOM connection requires `host`, positive integer `port`, `called_ae` (the remote
 AE), and `calling_ae` (this gateway). AE titles are limited to 16 characters.
@@ -48,8 +48,11 @@ string stops the gateway from starting. Omit the key instead.
 
 ## HTTPS
 
-When `https` is present, the gateway also serves the same API over HTTPS on `https.port`.
-Plain HTTP stays on `listen_port`, so phones can move over one at a time.
+When `https` is present, the gateway serves the API over HTTPS on `https.port`, on every network
+interface. Plain HTTP on `listen_port` then listens on `127.0.0.1` only: the operator page opened on
+the gateway computer (`http://127.0.0.1:8080/ui`) and Gateway Setup's checks keep working, and
+nothing on the network reaches the gateway without HTTPS. Without `https`, plain HTTP listens on
+every interface as before.
 
 | Key | Default / purpose |
 | --- | --- |

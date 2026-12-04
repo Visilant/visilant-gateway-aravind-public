@@ -60,7 +60,8 @@ the remote call; the wizard still tests the connections on the actual computer.
    The task runs as SYSTEM; use local fixed storage, not mapped network drives.
 
    With the ZIP instead: verify the ZIP's SHA-256, extract all of it, and run
-   **Gateway.cmd** from the extracted folder. It installs the same way.
+   **Gateway.cmd** from the extracted folder. It installs the same way, but without the HTTPS
+   certificate: use the installer when phones need HTTPS.
 3. Complete the browser wizard at `http://127.0.0.1:8081` **on the Windows computer**:
    check the computer, save/test hospital connections, and create the first account.
    That account has the existing `ADMIN` role and also works on the phone. The
@@ -79,14 +80,16 @@ the remote call; the wizard still tests the connections on the actual computer.
 7. Select **Finish setup**. Subsequent visits show a small status page with worklist,
    PACS and queue status and a link to the existing authenticated gateway dashboard.
 
-The installer adds one inbound Windows Firewall rule, `Visilant InSight-Gateway`. It
-allows only the bundled `node.exe`, only TCP on the gateway port (8080 unless changed
-in the wizard), and only from the local subnet. It applies to the Domain, Private
+The installer adds one inbound Windows Firewall rule for phones. Without HTTPS it is
+`Visilant InSight-Gateway`, on the gateway port (8080 unless changed in the wizard). With HTTPS
+on, it is `Visilant InSight-Gateway HTTPS`, on the HTTPS port (8443), and the HTTP rule is
+removed, because plain HTTP then answers only on the gateway computer. Either rule allows only
+the bundled `node.exe`, only TCP on its port, and only from the local subnet. It applies to the Domain, Private
 **and Public** profiles: Windows often classes a hospital LAN as Public on a PC that
 is not domain-joined, and phones would then be silently blocked. The port and
 local-subnet limits keep the Public profile narrow. Running the installer again
 checks the rule and recreates it if it is missing or has the wrong scope. Each gateway
-start also moves the rule to the port saved in the wizard. If you change the gateway
+start also moves the rules to the ports saved in the wizard, and to whether HTTPS is on. If you change the gateway
 port, restart the computer or run the installer again before the phone test.
 Hospital IT must approve routing or additional firewall rules for a phone on another
 VLAN. Setup itself binds only to
@@ -163,11 +166,14 @@ network. Only a Windows administrator on the gateway computer can run the instal
 | `/KEEPCERTIFICATE`   | Keep the installed certificate; stops (exit code 7) if none is valid. Also what happens with no switch when a valid one is installed.          |
 | `/NOCERTIFICATE`     | Development builds only; a release refuses it.                                                                                                 |
 
-Two of these together are refused. Exit codes: 7 the certificate was refused (nothing changed),
+Two of these together are refused. Exit codes: 7 the installation was refused before anything changed (the certificate, or
+another check such as a port in use or a link; the reason is in the install log),
 10 the gateway could not be configured, 11 the new certificate was rolled back, 12 the installer
 could not confirm the new certificate within 3 minutes (check Gateway Setup).
 
-Plain HTTP keeps working on the gateway port until every phone uses HTTPS.
+Once the certificate is served, phones and other computers reach the gateway over HTTPS only.
+Plain HTTP on the gateway port answers only on the gateway computer itself, for the operator page
+(`http://127.0.0.1:8080/ui`).
 
 ## Resume, support and existing installations
 
@@ -225,14 +231,16 @@ and lists what it repaired on its last page.
 **If an update is interrupted.** After Cancel while files are copied, the installer starts
 the gateway again and says so, but its files may be a mix of two releases. After a power cut
 during the copy, the gateway does not start at the next boot. Either way, run the installer
-again; it completes the update. Saved data is never touched.
+again; it completes the update. Saved data is kept: the installer only protects the data folder
+and writes the HTTPS certificate and its `https` setting.
 
 **Uninstall.** Open **Settings → Apps → Installed apps**, find **InSight-Gateway** and choose
 **Uninstall**. This removes the program, the startup task, both firewall rules and the desktop
 shortcut, and keeps `C:\ProgramData\Visilant`. Running the installer again later reinstalls
 over the kept data: the same account, settings and waiting images. Deleting the saved data is
 a separate, deliberate step for test computers only: `uninstall.ps1 -Apply -PurgeData
--DataDeletionConfirmation 'DELETE GATEWAY DATA'` from the ZIP's folder, in PowerShell as
+-DataDeletionConfirmation 'DELETE GATEWAY DATA'` from the ZIP's folder or a source checkout (the
+installer does not install it), in PowerShell as
 administrator, after uninstalling. It permanently erases accounts, settings and unsent
 photographs. Never purge a hospital gateway as a routine debugging step.
 
@@ -246,7 +254,7 @@ the gateway's is in the way, it stops, says that nothing was changed, and names 
 | "... is a link to ..."                             | The program or data folder is a junction or symbolic link. Replace it with a normal folder.      |
 | "The task 'Visilant InSight-Gateway' runs ..."     | A different program uses the gateway's task name. Delete that task in Task Scheduler if unneeded. |
 | "The firewall rule '...' allows ..."               | A rule with the gateway's name belongs to another program. Delete it if unneeded.                 |
-| "This computer has InSight-Gateway r5 ..."         | The installer is older than the installed gateway. Use the newer installer.                       |
+| "This computer has InSight-Gateway v0-2026.12.06 ..."   | The installer is older than the installed gateway. Use the newer installer.                       |
 | "... A development build cannot replace a release" | Use a release installer.                                                                           |
 | "Port 8081 is used by ..."                         | Close the named program (often a second gateway started by hand), then run the installer again.   |
 | "A gateway process (...) did not stop"             | Restart the computer, then run the installer again. The gateway was started again meanwhile.     |
@@ -281,7 +289,8 @@ From a clone, `windows\setup.ps1` builds them and runs the installer in one step
 `docs/windows-setup.md` and `docs/development.md`. Building needs Inno Setup 6, which
 `setup.ps1` downloads.
 
-A build of a commit tagged `gateway-r<N>` is release `r<N>`. Any other build is a
+A build of a commit tagged `gateway-v0-YYYY.MM.DD` (the release date) is release
+`v0-YYYY.MM.DD`; a later release the same day adds `-2` to `-9`. Any other build is a
 development build, `dev-<commit>`, which cannot replace a release.
 
 The installer ships portable DCMTK and ImageMagick, `node.exe` with its `LICENSE`, and the

@@ -137,7 +137,8 @@ the gateway. Keep the password somewhere safe; it is not shown again.
 
 ### 4. Connect the phone
 
-The wizard shows this computer's **gateway address** (for example `http://192.168.1.20:8080`).
+The wizard shows this computer's **gateway address** (for example `https://192.168.1.20:8443`, or
+`http://192.168.1.20:8080` before HTTPS is set up).
 
 On the phone, open **InSight-Gateway**:
 
@@ -220,7 +221,8 @@ reinstalls over that data: same account, settings and waiting images.
 For a deliberately authorized **full reset of a test computer**, uninstall as above, then
 delete the saved data with the cleanup script. This permanently deletes settings, accounts,
 logs, diagnostic recordings under the data folder and unsent photographs. In **PowerShell as
-administrator**, from the source checkout:
+administrator**, from the source checkout or the gateway ZIP's folder (the installer does not
+install the script):
 
 ```powershell
 # Preview first:

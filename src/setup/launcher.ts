@@ -61,12 +61,14 @@ async function main(directory: string, logger: Logger) {
         RETRY_MS,
         CHILD_STOP_MS,
     );
+    const certificates = certificateLifecycle(directory, control, logger);
     const service = new SetupService(
         directory,
         logger,
         () => control.start(),
         token,
-        certificateLifecycle(directory, control, logger),
+        certificates,
+        certificates === undefined,
     );
     // Own the local port before touching state or starting a worker. A second launcher
     // cannot run migrations or start a competing queue worker.
@@ -102,7 +104,8 @@ async function main(directory: string, logger: Logger) {
 }
 
 // The certificate install flow, checked against the Visilant root shipped with the gateway.
-// Without the root the gateway still starts; only certificate changes are unavailable.
+// Without the root the gateway still starts, but Gateway Setup's Activate refuses with
+// root_missing, and a certificate the installer committed is not verified (logged here).
 function certificateLifecycle(
     directory: string,
     control: ChildController,

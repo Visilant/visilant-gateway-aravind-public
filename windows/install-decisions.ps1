@@ -33,6 +33,7 @@ function Test-OurSetupShortcut {
 #   Links               links found on the program folder, the data folder or their parents
 #   Task                $null, or { IsOurs, Enabled, Action }
 #   FirewallRules       rules with our names: { Name, Program, IsOurs }
+#   HttpsOn             config.json has an "https" block (phones then use the HTTPS rule only)
 #   ProgramFolderExists, ShortcutExists, DataHasContent (anything besides logs\)
 #   ProgramFilesDamaged count of files in the installed manifest that are missing or changed
 #                       (Get-DamagedFileCount)
@@ -67,8 +68,10 @@ function Get-InstallDecision {
         elseif ($Facts.ProgramFilesDamaged -gt 1) { $repairs += ([string]$Facts.ProgramFilesDamaged + ' program files were missing or changed.') }
         if (-not $Facts.Task) { $repairs += 'The startup task was missing.' }
         elseif (-not $Facts.Task.Enabled) { $repairs += 'The startup task was disabled. An earlier update may have been interrupted.' }
-        # Only the HTTP rule is always expected; the HTTPS rule follows config.json (run.ps1).
-        if (-not (@($Facts.FirewallRules) | Where-Object { $_.Name -eq $GatewayTaskName })) { $repairs += 'The firewall rule for phones was missing.' }
+        # Phones use the HTTPS rule while HTTPS is on, the HTTP rule otherwise (firewall.ps1).
+        $phoneRule = $GatewayTaskName
+        if ($Facts.HttpsOn) { $phoneRule = $GatewayTaskName + ' HTTPS' }
+        if (-not (@($Facts.FirewallRules) | Where-Object { $_.Name -eq $phoneRule })) { $repairs += 'The firewall rule for phones was missing.' }
         if (-not $Facts.ShortcutExists) { $repairs += 'The Gateway Setup desktop shortcut was missing.' }
         return New-InstallDecision 'Update' $null $repairs
     }

@@ -200,6 +200,20 @@ describe('repair', () => {
         expect((await installer.inspect()).certificate.state).toBe('valid');
     });
 
+    it('a repaired certificate that is not served rolls back to HTTP only, not to itself', async () => {
+        await writeConfig();
+        const { candidate } = await stage();
+        await installer.commit();
+        await installer.markDone();
+        await fs.rm(store.pairPaths(candidate.summary.sha256).key_path);
+        await stage();
+        await installer.commit();
+        // The same pair is both the new and the previous one: nothing working to go back to.
+        expect(await installer.rollBack('timeout')).toBeNull();
+        expect((await config()).https).toBeUndefined();
+        expect((await store.readRecord())?.state).toBe('rolled_back');
+    });
+
     it('stages nothing for the certificate already installed and valid', async () => {
         await writeConfig();
         await stage();

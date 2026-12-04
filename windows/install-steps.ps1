@@ -83,13 +83,26 @@ function Protect-Folder([string]$Path) {
     New-Item -ItemType Directory -Path $Path -Force | Out-Null
     & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('Could not protect ' + $Path + ' for SYSTEM and Administrators only.') }
+    # Explicit entries for anyone else stay after /inheritance:r: a folder created where nothing
+    # is inherited gets its creator's, and an older data folder may carry one added by hand.
+    $rules = (Get-Acl -LiteralPath $Path).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])
+    foreach ($sid in @($rules | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)) {
+        if ($sid -in @('S-1-5-18', 'S-1-5-32-544')) { continue }
+        & icacls.exe $Path /remove ('*' + $sid) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw ('Could not protect ' + $Path + ' for SYSTEM and Administrators only.') }
+    }
 }
 
 function Write-Log([string]$Text) {
     # Never write through a linked data folder: Prepare refuses it, promising nothing changed.
     if ($script:DataLinked) { return }
     try {
-        if (-not (Test-Path -LiteralPath $LogRoot)) { Protect-Folder $LogRoot }
+        # Creating logs\ would also create the data folder, inheriting ProgramData's access
+        # (Users may read). Protect it first, so nothing written in it later is readable by all.
+        if (-not (Test-Path -LiteralPath $LogRoot)) {
+            if (-not (Test-Path -LiteralPath $Data)) { Protect-Folder $Data }
+            Protect-Folder $LogRoot
+        }
         Add-Content -LiteralPath $LogFile -Value ((Get-Date).ToString('o') + ' [' + $Step + '] ' + $Text)
     } catch { }
 }
@@ -217,8 +230,11 @@ function Get-InstalledFacts {
         }
     }
 
+    $httpsOn = $false
+    try { $httpsOn = (Get-GatewayHttpsPort -DataFolder $Data) -ne 0 } catch { $httpsOn = $false }
+
     return [pscustomobject]@{
-        Links = $links; Task = $task; FirewallRules = $rules
+        Links = $links; Task = $task; FirewallRules = $rules; HttpsOn = $httpsOn
         ProgramFolderExists = (Test-Path -LiteralPath $Target); ProgramFilesDamaged = $damaged
         ShortcutExists = (Test-Path -LiteralPath $Shortcut); DataHasContent = $dataHasContent; Record = $record
     }
@@ -338,9 +354,9 @@ function Invoke-Inspect {
 
 function Invoke-Stage {
     Write-Status 'Installing the certificate...'
-    # A fresh install: the data folder is protected before anything is written in it (Configure
-    # protects it again after the copy).
-    if (-not (Test-Path -LiteralPath $Data)) { Protect-Folder $Data }
+    # The data folder is protected before the key is written in it, even when it already exists:
+    # anything may have created it unprotected. Configure protects it again after the copy.
+    Protect-Folder $Data
     $result = Invoke-CertificateTool $Node $CertificateTool @('stage', $CertificateFile, '--sha256', $CertificateSha256, '--data', $Data)
     $line = ''
     if (@($result.Lines).Count -gt 0) { $line = $result.Lines[0] }
@@ -408,12 +424,10 @@ function Invoke-Configure {
         }
         Write-Status 'Registering the startup task, firewall rules and shortcut...'
         Register-GatewayTask
-        $http = Set-GatewayFirewallRule -RuleName $GatewayTaskName -Program $InstalledNode -Port (Get-GatewayListenPort -DataFolder $Data)
-        # A staged certificate (no config.json yet) will be served on 8443 after Gateway Setup.
-        $httpsPort = Get-GatewayHttpsPort -DataFolder $Data
-        if ($httpsPort -eq 0 -and $script:Commit -eq 'staged') { $httpsPort = 8443 }
-        $https = Sync-GatewayHttpsFirewallRule -RuleName $HttpsRuleName -Program $InstalledNode -Port $httpsPort
-        Write-Log ('Firewall rule: ' + $http + '. HTTPS firewall rule: ' + $https + '.')
+        # A staged certificate (no config.json yet) gets its HTTPS rule from Activate
+        # (firewall-sync.ps1); until then the HTTP rule follows config.json like any start.
+        $rules = Sync-GatewayFirewallRules -DataFolder $Data -Program $InstalledNode -HttpRuleName $GatewayTaskName -HttpsRuleName $HttpsRuleName
+        Write-Log ('HTTP firewall rule: ' + $rules.Http + '. HTTPS firewall rule: ' + $rules.Https + '.')
         # ANSI, as Windows reads .url files. Replaces an older shortcut that had no icon.
         [IO.File]::WriteAllLines($Shortcut, [string[]](Get-SetupShortcutText -Url $SetupUrl -IconFile (Join-Path $Target 'visilant.ico')), [Text.Encoding]::Default)
         Write-Log ('Data folder, task, firewall rules and shortcut done. ' + (Get-Lap))

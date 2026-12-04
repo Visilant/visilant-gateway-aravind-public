@@ -237,9 +237,13 @@ export class CertificateInstaller {
 
     // The committed certificate was not served: config.json gets its previous https block back
     // (or none), the record says why, and the new pair is deleted. Returns the restored block.
+    // A repair writes the pair config.json already names, so its previous block is the same
+    // pair that was just not served: then there is nothing working to go back to, and the
+    // gateway goes back to HTTP only.
     async rollBack(reason: NotServedReason): Promise<HttpsBlock | null> {
         const record = await this.store.readRecord();
-        const previous = record?.previous ?? null;
+        const previous =
+            record?.previous && !samePair(record.previous, record) ? record.previous : null;
         await this.store.writeConfigHttps(previous);
         if (record)
             await this.store.writeRecord({

@@ -148,7 +148,7 @@ export class TelemetryConfig {
 }
 
 // HTTPS for the phones. The certificate is signed by the Visilant root and named
-// gateway.visilant; the app trusts nothing else. Plain HTTP keeps running on listen_port.
+// gateway.visilant; the app trusts nothing else. Plain HTTP stays on listen_port, on 127.0.0.1 only.
 export class HttpsConfig {
     @IsInt()
     @IsPositive()

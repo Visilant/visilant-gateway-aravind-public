@@ -136,8 +136,9 @@ A C-ECHO proves only that the server answers. Storing can still be refused.
 
 - The phone must be on the same network as the gateway computer and use its LAN address
   (shown in the setup wizard), never `localhost`.
-- The installer opens TCP port 8080 for the local subnet in Windows Firewall. If the phone
-  is on another subnet or VLAN, IT must allow it.
+- The installer opens the phones' port for the local subnet in Windows Firewall: 8443 when
+  HTTPS is on, 8080 when it is off. With HTTPS on, port 8080 answers only on the gateway computer.
+  If the phone is on another subnet or VLAN, IT must allow it.
 - Ask IT to reserve the gateway computer's IP address, so that it does not change after a
   restart.
 
@@ -232,7 +233,8 @@ Look for these in the gateway log. Details: [telemetry.md](telemetry.md).
 Run the newer `InSight-Gateway-Setup-<release>.exe` on the gateway computer. It stops the
 gateway, replaces the program in `C:\Program Files\Visilant\InSight-Gateway`, removes files
 the new release no longer uses, and starts the gateway again. `C:\ProgramData\Visilant`
-(settings, accounts, database, images waiting to be sent) is never touched. Images that were
+(settings, accounts, database, images waiting to be sent) is kept; the installer only protects
+the folder and writes the HTTPS certificate and its `https` setting. Images that were
 being sent when the gateway stopped are sent again after the restart.
 
 The same installer takes over a gateway that was installed from a ZIP with `Gateway.cmd`,

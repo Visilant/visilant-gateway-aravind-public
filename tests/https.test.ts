@@ -107,6 +107,44 @@ test('serves the same app over HTTPS with the gateway certificate, and HTTP keep
     await expect(getUi(port)).rejects.toThrow();
 });
 
+test('with HTTPS on, plain HTTP answers only on this computer; HTTPS answers on the network', async () => {
+    const port = await freePort();
+    const server = gateway({ port });
+    const http = await server.start();
+    try {
+        expect((http.address() as AddressInfo).address).toBe('127.0.0.1');
+        expect(logger.info).toHaveBeenCalledWith(
+            'gateway listening on 127.0.0.1:0 only (HTTPS is on) (centre SYNTHETIC)',
+        );
+        const lan = Object.values(os.networkInterfaces())
+            .flat()
+            .find(item => item?.family === 'IPv4' && !item.internal)?.address;
+        if (lan) {
+            await expect(
+                fetch(`http://${lan}:${(http.address() as AddressInfo).port}/ui`),
+            ).rejects.toThrow();
+        }
+    } finally {
+        await closeAll(server);
+    }
+});
+
+test('without HTTPS, plain HTTP answers on the network as before', async () => {
+    const config = Object.assign(new GatewayConfig(), {
+        listen_port: 0,
+        storage_root: directory,
+        centre_code: 'SYNTHETIC',
+    });
+    Container.set(CONFIG, config);
+    const server = new GatewayServer(config, logger as never);
+    const http = await server.start();
+    try {
+        expect(['::', '0.0.0.0']).toContain((http.address() as AddressInfo).address);
+    } finally {
+        await closeAll(server);
+    }
+});
+
 test('a missing certificate stops startup before any port opens, naming the file and the fix', async () => {
     const missing = path.join(directory, 'tls', 'gateway.pem');
     const server = gateway({ port: await freePort(), cert_path: missing });

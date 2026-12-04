@@ -48,19 +48,16 @@ function Stop-InstallLog { try { Stop-Transcript | Out-Null } catch { } }
 # Firewall rule logic is shared with run.ps1, which reconciles the rule at every start.
 . (Join-Path $PSScriptRoot 'firewall.ps1')
 function Repair-GatewayFirewall {
-    $port = Get-GatewayListenPort -DataFolder $data
-    $result = Set-GatewayFirewallRule -RuleName $taskName -Program $gatewayProgram -Port $port
-    switch ($result) {
-        'correct' { Write-Host ('Firewall rule OK: TCP port ' + $port + ' from the local subnet.') }
-        'created' { Write-Host ('Repaired: the firewall rule was missing. Created it for TCP port ' + $port + ' from the local subnet.') }
-        'replaced' { Write-Host ('Repaired: the firewall rule had the wrong scope. Replaced it for TCP port ' + $port + ' from the local subnet.') }
-    }
-    $httpsPort = Get-GatewayHttpsPort -DataFolder $data
-    switch (Sync-GatewayHttpsFirewallRule -RuleName ($taskName + ' HTTPS') -Program $gatewayProgram -Port $httpsPort) {
-        'correct' { Write-Host ('HTTPS firewall rule OK: TCP port ' + $httpsPort + ' from the local subnet.') }
-        'created' { Write-Host ('Created the HTTPS firewall rule for TCP port ' + $httpsPort + ' from the local subnet.') }
-        'replaced' { Write-Host ('Repaired: the HTTPS firewall rule had the wrong scope. Replaced it for TCP port ' + $httpsPort + ' from the local subnet.') }
-        'removed' { Write-Host 'Removed the HTTPS firewall rule: HTTPS is off in config.json.' }
+    $rules = Sync-GatewayFirewallRules -DataFolder $data -Program $gatewayProgram -HttpRuleName $taskName -HttpsRuleName ($taskName + ' HTTPS')
+    foreach ($kind in @('Http', 'Https')) {
+        $name = $kind.ToUpper() + ' firewall rule'
+        $port = $rules.($kind + 'Port')
+        switch ($rules.$kind) {
+            'correct' { Write-Host ($name + ' OK: TCP port ' + $port + ' from the local subnet.') }
+            'created' { Write-Host ('Created the ' + $name + ' for TCP port ' + $port + ' from the local subnet.') }
+            'replaced' { Write-Host ('Repaired: the ' + $name + ' had the wrong scope. Replaced it for TCP port ' + $port + ' from the local subnet.') }
+            'removed' { if ($kind -eq 'Http') { Write-Host 'Removed the HTTP firewall rule: HTTPS is on, so phones use HTTPS only.' } else { Write-Host 'Removed the HTTPS firewall rule: HTTPS is off in config.json.' } }
+        }
     }
 }
 function Open-GatewaySetup {

@@ -38,6 +38,9 @@ import { SetupVerificationService } from '../application/services/SetupVerificat
 import { isLoopback } from '../setup/security';
 import { WorklistDiagnosticsController } from './controllers/worklist-diagnostics.controller';
 
+// Where plain HTTP listens when HTTPS is on: this computer only.
+const LOCAL_ONLY = '127.0.0.1';
+
 @Service()
 export class GatewayServer {
     private readonly servers: NetServer[] = [];
@@ -189,10 +192,16 @@ export class GatewayServer {
 
         // Read before any port opens, so a bad certificate never leaves the gateway half-started.
         const tlsFiles = this.config.https ? readTlsFiles(this.config.https) : null;
+        // With HTTPS on, phones and the network use HTTPS only. Plain HTTP stays for this
+        // computer: the dashboard opened on it, and the launcher's checks.
+        const httpHost = this.config.https ? LOCAL_ONLY : undefined;
         const server = await this.listen(
             createHttpServer(app),
             this.config.listen_port,
-            `gateway listening on port ${this.config.listen_port} (centre ${this.config.centre_code})`,
+            httpHost
+                ? `gateway listening on ${httpHost}:${this.config.listen_port} only (HTTPS is on) (centre ${this.config.centre_code})`
+                : `gateway listening on port ${this.config.listen_port} (centre ${this.config.centre_code})`,
+            httpHost,
         );
         if (tlsFiles && this.config.https) {
             try {
@@ -223,12 +232,17 @@ export class GatewayServer {
             });
     }
 
-    // Bound to all interfaces: the Android app reaches this box over the hospital LAN,
-    // so localhost-only would make it unreachable.
-    private listen<T extends NetServer>(server: T, port: number, message: string): Promise<T> {
+    // Bound to all interfaces unless a host is given: the Android app reaches this box over
+    // the hospital LAN.
+    private listen<T extends NetServer>(
+        server: T,
+        port: number,
+        message: string,
+        host?: string,
+    ): Promise<T> {
         return new Promise<T>((resolve, reject) => {
             server.once('error', reject);
-            server.listen(port, () => {
+            server.listen(port, host, () => {
                 server.off('error', reject);
                 this.servers.push(server);
                 this.logger.info(message);

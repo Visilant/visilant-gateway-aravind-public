@@ -2,7 +2,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..\release.ps1')
     . (Join-Path $PSScriptRoot '..\install-decisions.ps1')
     $sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
-    $r3 = Get-GatewayRelease -Tags @('gateway-r3') -Commit $sha -Dirty $false
+    $release1 = Get-GatewayRelease -Tags @('gateway-v0-2026.12.05') -Commit $sha -Dirty $false
     $dev = Get-GatewayRelease -Tags @() -Commit $sha -Dirty $false
     $program = 'C:\Program Files\Visilant\InSight-Gateway'
     $node = 'C:\Program Files\Visilant\InSight-Gateway\runtime\node.exe'
@@ -18,6 +18,7 @@ BeforeAll {
             ProgramFilesDamaged = 0
             ShortcutExists = $false
             DataHasContent = $false
+            HttpsOn = $false
             Record = $null
         }
         foreach ($key in $Change.Keys) { $facts[$key] = $Change[$key] }
@@ -35,7 +36,7 @@ BeforeAll {
         $base = @{
             Task = (New-OurTask); FirewallRules = @(New-OurRule); ProgramFolderExists = $true
             ShortcutExists = $true; DataHasContent = $true
-            Record = [pscustomobject]@{ Name = 'r2'; Number = 2 }
+            Record = [pscustomobject]@{ Name = 'v0-2026.11.30'; Number = 202611301 }
         }
         foreach ($key in $Change.Keys) { $base[$key] = $Change[$key] }
         return New-Facts $base
@@ -63,28 +64,28 @@ Describe 'Test-OurTaskAction' {
 Describe 'Get-InstallDecision' {
     Context 'what the computer holds' {
         It 'installs fresh on an empty computer' {
-            $decision = Get-InstallDecision -Facts (New-Facts) -Build $r3
+            $decision = Get-InstallDecision -Facts (New-Facts) -Build $release1
             $decision.Action | Should -Be 'Fresh'
             $decision.Repairs | Should -BeNullOrEmpty
         }
 
         It 'treats a logs-only data folder as an empty computer' {
             # DataHasContent is false when the data folder holds only logs\.
-            (Get-InstallDecision -Facts (New-Facts) -Build $r3).Action | Should -Be 'Fresh'
+            (Get-InstallDecision -Facts (New-Facts) -Build $release1).Action | Should -Be 'Fresh'
         }
 
         It 'reinstalls over kept data when only the data folder is left' {
-            (Get-InstallDecision -Facts (New-Facts @{ DataHasContent = $true }) -Build $r3).Action | Should -Be 'Reinstall'
+            (Get-InstallDecision -Facts (New-Facts @{ DataHasContent = $true }) -Build $release1).Action | Should -Be 'Reinstall'
         }
 
         It 'updates a healthy installation and reports no repairs' {
-            $decision = Get-InstallDecision -Facts (New-Installed) -Build $r3
+            $decision = Get-InstallDecision -Facts (New-Installed) -Build $release1
             $decision.Action | Should -Be 'Update'
             $decision.Repairs | Should -BeNullOrEmpty
         }
 
         It 'takes over a ZIP install, which has no release record' {
-            (Get-InstallDecision -Facts (New-Installed @{ Record = $null }) -Build $r3).Action | Should -Be 'Update'
+            (Get-InstallDecision -Facts (New-Installed @{ Record = $null }) -Build $release1).Action | Should -Be 'Update'
         }
 
         It 'counts as an existing installation when only <What> is left' -TestCases @(
@@ -93,9 +94,9 @@ Describe 'Get-InstallDecision' {
             $facts = switch ($What) {
                 'the program folder' { New-Facts @{ ProgramFolderExists = $true } }
                 'the task' { New-Facts @{ Task = (New-OurTask) } }
-                'the release record' { New-Facts @{ Record = [pscustomobject]@{ Name = 'r2'; Number = 2 } } }
+                'the release record' { New-Facts @{ Record = [pscustomobject]@{ Name = 'v0-2026.11.30'; Number = 202611301 } } }
             }
-            (Get-InstallDecision -Facts $facts -Build $r3).Action | Should -Be 'Update'
+            (Get-InstallDecision -Facts $facts -Build $release1).Action | Should -Be 'Update'
         }
     }
 
@@ -118,15 +119,26 @@ Describe 'Get-InstallDecision' {
                 '1 file' { @{ ProgramFilesDamaged = 1 } }
                 'no shortcut' { @{ ShortcutExists = $false } }
             }
-            $decision = Get-InstallDecision -Facts (New-Installed $change) -Build $r3
+            $decision = Get-InstallDecision -Facts (New-Installed $change) -Build $release1
             $decision.Action | Should -Be 'Update'
             $decision.Repairs | Should -Contain $Expected
         }
 
-        It 'does not count a missing HTTPS rule as damage' {
+        It 'does not count a missing HTTPS rule as damage while HTTPS is off' {
             # The HTTPS rule exists only when config.json has an https block; run.ps1 keeps it in step.
-            $decision = Get-InstallDecision -Facts (New-Installed @{ FirewallRules = @(New-OurRule) }) -Build $r3
+            $decision = Get-InstallDecision -Facts (New-Installed @{ FirewallRules = @(New-OurRule) }) -Build $release1
             $decision.Repairs | Should -BeNullOrEmpty
+        }
+
+        It 'does not count a missing HTTP rule as damage while HTTPS is on' {
+            # With HTTPS on, phones use only the HTTPS rule and the HTTP rule is removed (firewall.ps1).
+            $facts = New-Installed @{ HttpsOn = $true; FirewallRules = @(New-OurRule 'Visilant InSight-Gateway HTTPS') }
+            (Get-InstallDecision -Facts $facts -Build $release1).Repairs | Should -BeNullOrEmpty
+        }
+
+        It 'reports the phone rule missing while HTTPS is on and only the HTTP rule is left' {
+            $facts = New-Installed @{ HttpsOn = $true; FirewallRules = @(New-OurRule) }
+            (Get-InstallDecision -Facts $facts -Build $release1).Repairs | Should -Contain 'The firewall rule for phones was missing.'
         }
     }
 
@@ -136,21 +148,21 @@ Describe 'Get-InstallDecision' {
                 Links = @([pscustomobject]@{ Path = 'C:\ProgramData\Visilant'; Target = 'D:\Elsewhere' })
                 Task = [pscustomobject]@{ IsOurs = $false; Enabled = $true; Action = 'cmd.exe /c evil' }
             }
-            $decision = Get-InstallDecision -Facts $facts -Build $r3
+            $decision = Get-InstallDecision -Facts $facts -Build $release1
             $decision.Action | Should -Be 'Refuse'
             $decision.Message | Should -Be 'C:\ProgramData\Visilant is a link to D:\Elsewhere. The installer will not write through it. Replace it with a normal folder, then run the installer again. Nothing was changed.'
         }
 
         It 'refuses a task with our name that runs something else' {
             $facts = New-Installed @{ Task = [pscustomobject]@{ IsOurs = $false; Enabled = $true; Action = 'cmd.exe /c other.cmd' } }
-            $decision = Get-InstallDecision -Facts $facts -Build $r3
+            $decision = Get-InstallDecision -Facts $facts -Build $release1
             $decision.Action | Should -Be 'Refuse'
             $decision.Message | Should -Be "The task 'Visilant InSight-Gateway' runs cmd.exe /c other.cmd, not the gateway. Delete it in Task Scheduler if it is not needed, then run the installer again. Nothing was changed."
         }
 
         It 'refuses a firewall rule with our name for another program' {
             $foreign = [pscustomobject]@{ Name = 'Visilant InSight-Gateway HTTPS'; Program = 'C:\Other\app.exe'; IsOurs = $false }
-            $decision = Get-InstallDecision -Facts (New-Installed @{ FirewallRules = @((New-OurRule), $foreign) }) -Build $r3
+            $decision = Get-InstallDecision -Facts (New-Installed @{ FirewallRules = @((New-OurRule), $foreign) }) -Build $release1
             $decision.Action | Should -Be 'Refuse'
             $decision.Message | Should -Be "The firewall rule 'Visilant InSight-Gateway HTTPS' allows C:\Other\app.exe, not the gateway. Delete it in Windows Defender Firewall if it is not needed, then run the installer again. Nothing was changed."
         }
@@ -162,18 +174,18 @@ Describe 'Get-InstallDecision' {
         }
 
         It 'refuses an older release over a newer one, even when only data and the record are left' {
-            $facts = New-Facts @{ DataHasContent = $true; Record = [pscustomobject]@{ Name = 'r5'; Number = 5 } }
-            $decision = Get-InstallDecision -Facts $facts -Build $r3
+            $facts = New-Facts @{ DataHasContent = $true; Record = [pscustomobject]@{ Name = 'v0-2026.12.06'; Number = 202612061 } }
+            $decision = Get-InstallDecision -Facts $facts -Build $release1
             $decision.Action | Should -Be 'Refuse'
-            $decision.Message | Should -BeLike '*has InSight-Gateway r5*older*'
+            $decision.Message | Should -BeLike '*has InSight-Gateway v0-2026.12.06*older*'
         }
 
         It 'checks the foreign task before the release' {
             $facts = New-Installed @{
                 Task = [pscustomobject]@{ IsOurs = $false; Enabled = $true; Action = 'x.exe' }
-                Record = [pscustomobject]@{ Name = 'r5'; Number = 5 }
+                Record = [pscustomobject]@{ Name = 'v0-2026.12.06'; Number = 202612061 }
             }
-            (Get-InstallDecision -Facts $facts -Build $r3).Message | Should -BeLike "The task*"
+            (Get-InstallDecision -Facts $facts -Build $release1).Message | Should -BeLike "The task*"
         }
     }
 }
@@ -313,18 +325,18 @@ Describe 'Test-OurSetupShortcut' {
 
 Describe 'Get-CertificatePage' {
     It 'shows a valid certificate with keep or replace, on any build' -TestCases @(@{ Name = 'release' }, @{ Name = 'development' }) {
-        $build = if ($Name -eq 'release') { $r3 } else { $dev }
+        $build = if ($Name -eq 'release') { $release1 } else { $dev }
         $page = Get-CertificatePage -State valid -Build $build
         $page.Mode | Should -Be 'KeepOrReplace'
         $page.AllowSkip | Should -BeFalse
     }
     It 'requires a file when none is installed, with no way past it on a release' {
-        $page = Get-CertificatePage -State none -Build $r3
+        $page = Get-CertificatePage -State none -Build $release1
         $page.Mode | Should -Be 'Required'
         $page.AllowSkip | Should -BeFalse
     }
     It 'requires a file and says why when the installed one is damaged' {
-        (Get-CertificatePage -State invalid -Build $r3).Mode | Should -Be 'RequiredWithReason'
+        (Get-CertificatePage -State invalid -Build $release1).Mode | Should -Be 'RequiredWithReason'
     }
     It 'lets a development build continue without a certificate' -TestCases @(@{ State = 'none' }, @{ State = 'invalid' }) {
         (Get-CertificatePage -State $State -Build $dev).AllowSkip | Should -BeTrue
@@ -333,7 +345,7 @@ Describe 'Get-CertificatePage' {
 
 Describe 'Get-CertificateChoice' {
     It 'refuses /NOCERTIFICATE on a release build, silent or not' -TestCases @(@{ Interactive = $true }, @{ Interactive = $false }) {
-        $choice = Get-CertificateChoice -State none -Build $r3 -NoCertificate $true -Interactive $Interactive
+        $choice = Get-CertificateChoice -State none -Build $release1 -NoCertificate $true -Interactive $Interactive
         $choice.Action | Should -Be 'Refuse'
         $choice.Message | Should -Match '/NOCERTIFICATE works only with a development build'
     }
@@ -345,28 +357,28 @@ Describe 'Get-CertificateChoice' {
         (Get-CertificateChoice -State valid -Build $dev -CertFile $CertFile -Keep $Keep -NoCertificate $No).Action | Should -Be 'Refuse'
     }
     It 'refuses /KEEPCERTIFICATE without a valid certificate' -TestCases @(@{ State = 'none' }, @{ State = 'invalid' }) {
-        $choice = Get-CertificateChoice -State $State -Build $r3 -Keep $true
+        $choice = Get-CertificateChoice -State $State -Build $release1 -Keep $true
         $choice.Action | Should -Be 'Refuse'
         $choice.Message | Should -Match 'Nothing was changed'
     }
     It 'keeps a valid certificate with /KEEPCERTIFICATE or no switch' -TestCases @(@{ Keep = $true }, @{ Keep = $false }) {
-        (Get-CertificateChoice -State valid -Build $r3 -Keep $Keep).Action | Should -Be 'Keep'
+        (Get-CertificateChoice -State valid -Build $release1 -Keep $Keep).Action | Should -Be 'Keep'
     }
     It 'installs /CERTFILE, replacing a valid certificate' -TestCases @(@{ State = 'valid' }, @{ State = 'none' }, @{ State = 'invalid' }) {
-        (Get-CertificateChoice -State $State -Build $r3 -CertFile $true).Action | Should -Be 'Install'
+        (Get-CertificateChoice -State $State -Build $release1 -CertFile $true).Action | Should -Be 'Install'
     }
     It 'installs nothing on a development build with /NOCERTIFICATE, keeping a valid one' {
         (Get-CertificateChoice -State none -Build $dev -NoCertificate $true).Action | Should -Be 'None'
         (Get-CertificateChoice -State valid -Build $dev -NoCertificate $true).Action | Should -Be 'Keep'
     }
     It 'refuses a silent install with no certificate and no switch' {
-        $release = Get-CertificateChoice -State none -Build $r3
+        $release = Get-CertificateChoice -State none -Build $release1
         $release.Action | Should -Be 'Refuse'
         $release.Message | Should -Not -Match 'NOCERTIFICATE'
         (Get-CertificateChoice -State invalid -Build $dev).Message | Should -Match '/NOCERTIFICATE'
     }
     It 'leaves the choice to the page when not silent' {
-        (Get-CertificateChoice -State none -Build $r3 -Interactive $true).Action | Should -Be 'Page'
+        (Get-CertificateChoice -State none -Build $release1 -Interactive $true).Action | Should -Be 'Page'
         (Get-CertificateChoice -State valid -Build $dev -CertFile $true -Interactive $true).Action | Should -Be 'Page'
     }
 }
