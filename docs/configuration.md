@@ -43,6 +43,14 @@ unfiltered-worklist warning at start-up. How to choose: [worklist.md](worklist.m
 - `modality`: Modality (0008,0060) in the scheduled step, for example `OP`; omit to match any modality.
 - `scheduled_station_ae`: Scheduled Station AE Title (0040,0001); limits results to orders scheduled for this device.
 
+Optional `mwl.vision`: which worklist tags carry visual acuity, absent by default (rows then
+carry no VA or BCVA). Either any of `va_od`, `va_os`, `bcva_od`, `bcva_os`, each a tag
+`GGGG,EEEE` (or `0040,0100[0].GGGG,EEEE` inside the scheduled step), or `text_tag` (a tag)
+with `pattern` (a regular expression, at most 512 characters, whose named groups are among
+those four). Mixing the two shapes, an empty `vision`, `text_tag` without `pattern` or the
+reverse, a pattern that does not compile or a group with another name stops start-up with
+the reason. Shapes and value normalisation: [worklist.md](worklist.md#vision-fields).
+
 In `config.json`, `requested_procedure_id` and `scheduled_station_ae` are at most 16
 characters. `requested_procedure_id` and `modality` must not be empty strings: an empty
 string stops the gateway from starting. Omit the key instead.
@@ -125,6 +133,12 @@ unchanged. Damaged saved filters stop startup rather than silently broadening th
 Only administrators can preview alternative filters, save them, reset them or inspect
 the incoming worklist records. Operators can run a check, read the check history and see
 the current filters.
+
+The same page has **Vision fields**: the `mwl.vision` mapping, edited, previewed and
+restored the same way. A save is kept in SQLite as `worklist.vision.v1` and overrides
+`mwl.vision` at start-up; saving all fields empty turns the file's mapping off. **Restore
+config-file vision fields** removes the override. A damaged saved value stops start-up
+rather than reading acuity from tags nobody chose.
 
 These controls change matching keys. They do not supply a missing Accession Number or
 map a patient identifier into an order identifier. An alternate order-ID mapping requires

@@ -260,6 +260,16 @@ Description `AI SCREENING REPORT - PROMPT` and Document Title
 `Visilant screening report - Prompt` (Urgent, Prompt, Non-urgent, Clinical correlation or
 Routine).
 
+## No PDF in the PACS until vision is mapped
+
+A report is also `STORED` while no vision field is mapped.
+
+The rules that read VA and BCVA never fire without them, and a Routine report in the PACS
+would then read as a full assessment. So while no vision field is mapped in the worklist
+settings (`mwl.vision`, [worklist.md](worklist.md#vision-fields)), a report is built and
+kept on the gateway as `STORED`, and nothing is sent. The phone still shows its Report card.
+Once a field is mapped, new reports go to the PACS; reports already stored stay stored.
+
 ## Files and patient data
 
 All under `storage_root/<accession>/`, named from the screening ID:

@@ -10,6 +10,18 @@ import type { GatewayConfig, MwlNodeConfig } from '../../config';
 import { WorklistQueryError } from '../../infrastructure/dicom/WorklistClient';
 import { WorklistExplanation, WorklistFiltersDto } from '../dto/worklist-diagnostics.dto';
 import {
+    VISION_CLASSES,
+    VISION_MISSING_CLASSES,
+    VISION_TEXT_MAX,
+    compileVisionPattern,
+    mappedVisionFields,
+    normaliseVision,
+    parseVisionTag,
+    type VisionClass,
+    type VisionField,
+    type VisionMapping,
+} from '../../domain/vision';
+import {
     DicomJsonDataset,
     Tag,
     WorklistClient,
@@ -17,6 +29,7 @@ import {
     getPersonName,
     getSequence,
     getString,
+    getText,
 } from '../../infrastructure/dicom';
 import type { Logger } from '../../infrastructure/logger';
 import { CONFIG, LOGGER } from '../../tokens';
@@ -42,8 +55,12 @@ export class WorklistService {
         return structuredClone(this.history);
     }
 
-    async probe(filters?: WorklistFiltersDto): Promise<WorklistExplanation> {
-        return (await this.runProbe(filters)).report;
+    // `vision` replaces the saved vision fields for this preview only; `null` previews none.
+    async probe(
+        filters?: WorklistFiltersDto,
+        vision?: VisionMapping | null,
+    ): Promise<WorklistExplanation> {
+        return (await this.runProbe(filters, undefined, vision)).report;
     }
 
     async inspect() {
@@ -52,7 +69,11 @@ export class WorklistService {
         return { check: result.report, query: result.inspectedQuery, ...inspection.snapshot() };
     }
 
-    private async runProbe(filters?: WorklistFiltersDto, inspection?: WorklistInspection) {
+    private async runProbe(
+        filters?: WorklistFiltersDto,
+        inspection?: WorklistInspection,
+        vision?: VisionMapping | null,
+    ) {
         if (this.probeRunning) throw new WorklistProbeBusyError();
         this.probeRunning = true;
         try {
@@ -61,6 +82,7 @@ export class WorklistService {
                 filters ? 'filter_preview' : 'gateway_probe',
                 filters,
                 inspection,
+                vision,
             );
         } finally {
             this.probeRunning = false;
@@ -72,6 +94,7 @@ export class WorklistService {
         source: WorklistExplanation['source'],
         filters?: WorklistFiltersDto,
         inspection?: WorklistInspection,
+        vision?: VisionMapping | null,
     ) {
         const started = performance.now();
         const node: MwlNodeConfig = {
@@ -82,6 +105,11 @@ export class WorklistService {
                   )
                 : {}),
         };
+        if (vision !== undefined) {
+            if (vision && Object.keys(vision).length) node.vision = vision;
+            else delete node.vision;
+        }
+        const reader = visionReader(node.vision);
         const inspectedQuery = inspection
             ? {
                   host: node.host,
@@ -91,6 +119,7 @@ export class WorklistService {
                   requested_procedure_id: node.requested_procedure_id ?? '',
                   modality: node.modality ?? '',
                   scheduled_station_ae: node.scheduled_station_ae ?? '',
+                  ...(node.vision ? { vision: { ...node.vision } } : {}),
               }
             : undefined;
         const report: WorklistExplanation = {
@@ -125,6 +154,17 @@ export class WorklistService {
                 patient: !!query.patient_id,
                 accession: !!query.accession_number,
             },
+            vision: {
+                mapped_fields: reader?.fields ?? [],
+                rows_checked: 0,
+                rows_complete: 0,
+                rows_with_missing: 0,
+                rows_with_unrecognised: 0,
+                classes: Object.fromEntries(VISION_CLASSES.map(name => [name, 0])) as Record<
+                    VisionClass,
+                    number
+                >,
+            },
             phone_display: 'not_observed',
             hospital_completion: 'not_integrated',
             recording: diagnostics.enabled,
@@ -156,6 +196,8 @@ export class WorklistService {
                 for (const [stepIndex, step] of (steps.length ? steps : [undefined]).entries()) {
                     counts.candidate_rows++;
                     const entry = this.toEntry(dataset, step);
+                    const missing = entry && reader ? reader.read(entry, dataset, step) : undefined;
+                    if (missing) countVision(report.vision, missing);
                     inspection?.candidate(
                         datasetIndex + 1,
                         step
@@ -166,6 +208,7 @@ export class WorklistService {
                         !!getString(dataset, Tag.AccessionNumber),
                         !!getString(dataset, Tag.PatientID),
                         !!getString(dataset, Tag.StudyInstanceUID),
+                        missing,
                     );
                     if (entry) {
                         entries.push(entry);
@@ -235,6 +278,9 @@ export class WorklistService {
                     source,
                     status: report.outcome,
                     error_code: report.error_code,
+                    vision_fields: report.vision.mapped_fields.length,
+                    vision_rows_missing: report.vision.rows_with_missing,
+                    vision_rows_unrecognised: report.vision.rows_with_unrecognised,
                     ...Object.fromEntries(
                         Object.entries(report.filters).map(([key, value]) => [
                             `filter_${key}`,
@@ -285,6 +331,54 @@ export class WorklistProbeBusyError extends Error {
     constructor() {
         super('A gateway worklist check is already running. Wait for it to finish.');
     }
+}
+
+type VisionMisses = Partial<Record<VisionField, VisionClass>>;
+
+// Reads the mapped vision fields onto an entry and returns why each other mapped field
+// was left out. Null when nothing is mapped. Values are never logged.
+function visionReader(mapping?: VisionMapping | null) {
+    const fields = mappedVisionFields(mapping);
+    if (!mapping || !fields.length) return null;
+    const pattern =
+        mapping.text_tag && mapping.pattern ? compileVisionPattern(mapping.pattern) : null;
+    const source = (tag: string, dataset: DicomJsonDataset, step?: DicomJsonDataset) => {
+        const parsed = parseVisionTag(tag);
+        return getText(parsed.inStep ? step : dataset, parsed.tag);
+    };
+    return {
+        fields,
+        read(entry: WorklistEntryDto, dataset: DicomJsonDataset, step?: DicomJsonDataset) {
+            const misses: VisionMisses = {};
+            let raw: Partial<Record<VisionField, string | undefined>> | null = {};
+            if (pattern) {
+                const text = source(mapping.text_tag!, dataset, step);
+                const match = text ? pattern.exec(text.slice(0, VISION_TEXT_MAX)) : null;
+                if (!text) for (const field of fields) misses[field] = 'not_sent';
+                else if (!match) for (const field of fields) misses[field] = 'pattern_no_match';
+                raw = match ? (match.groups ?? {}) : null;
+            } else
+                for (const field of fields)
+                    raw[field] = source(mapping[field]!, dataset, step) ?? undefined;
+            if (raw)
+                for (const field of fields) {
+                    const reading = normaliseVision(raw[field]);
+                    if ('value' in reading) entry[field] = reading.value;
+                    else misses[field] = reading.missing;
+                }
+            return misses;
+        },
+    };
+}
+
+function countVision(counts: WorklistExplanation['vision'], misses: VisionMisses) {
+    counts.rows_checked++;
+    const classes = Object.values(misses);
+    if (!classes.length) counts.rows_complete++;
+    if (classes.some(name => VISION_MISSING_CLASSES.includes(name))) counts.rows_with_missing++;
+    if (classes.some(name => !VISION_MISSING_CLASSES.includes(name)))
+        counts.rows_with_unrecognised++;
+    for (const name of classes) counts.classes[name]++;
 }
 
 function toScheduledStep(step: DicomJsonDataset): ScheduledStepDto {

@@ -23,6 +23,12 @@ import {
     type ValidationArguments,
     type ValidatorConstraintInterface,
 } from 'class-validator';
+import {
+    VISION_PATTERN_MAX,
+    VISION_TAG,
+    visionMappingProblem,
+    type VisionMapping,
+} from '../domain/vision';
 
 export type Retention = 'DELETE_ON_SENT' | 'KEEP';
 
@@ -50,6 +56,58 @@ export class DicomNodeConfig {
     calling_ae!: string;
 }
 
+const VISION_TAG_MESSAGE = {
+    message:
+        '$property must be a DICOM tag written GGGG,EEEE, or 0040,0100[0].GGGG,EEEE inside the scheduled step',
+};
+
+// Which worklist tags carry visual acuity. Either separate tags (any of the four) or one
+// text tag split by a pattern with named groups. See docs/worklist.md#vision-fields.
+export class MwlVisionConfig {
+    @IsOptional()
+    @Matches(VISION_TAG, VISION_TAG_MESSAGE)
+    va_od?: string;
+
+    @IsOptional()
+    @Matches(VISION_TAG, VISION_TAG_MESSAGE)
+    va_os?: string;
+
+    @IsOptional()
+    @Matches(VISION_TAG, VISION_TAG_MESSAGE)
+    bcva_od?: string;
+
+    @IsOptional()
+    @Matches(VISION_TAG, VISION_TAG_MESSAGE)
+    bcva_os?: string;
+
+    @IsOptional()
+    @Matches(VISION_TAG, VISION_TAG_MESSAGE)
+    text_tag?: string;
+
+    @IsOptional()
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(VISION_PATTERN_MAX)
+    pattern?: string;
+}
+
+// The rules across keys: one shape or the other, text_tag and pattern together, a pattern
+// that compiles and names only the four fields.
+@ValidatorConstraint({ name: 'visionMapping', async: false })
+class VisionMappingShape implements ValidatorConstraintInterface {
+    validate(value: unknown): boolean {
+        return visionMappingProblem(withoutUndefined(value)) === null;
+    }
+    defaultMessage(args: ValidationArguments): string {
+        return visionMappingProblem(withoutUndefined(args.value)) ?? 'vision is invalid';
+    }
+}
+
+function withoutUndefined(value: unknown): unknown {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
+}
+
 // The MWL node additionally carries the matching keys the query is filtered by. They
 // are config rather than constants, so a centre that filters differently is an edit to
 // config.json, not a release.
@@ -75,6 +133,14 @@ export class MwlNodeConfig extends DicomNodeConfig {
     @IsString()
     @MaxLength(16)
     scheduled_station_ae?: string;
+
+    // Optional: without it no visual acuity is read and rows carry none.
+    @IsOptional()
+    @IsObject()
+    @ValidateNested()
+    @Type(() => MwlVisionConfig)
+    @Validate(VisionMappingShape)
+    vision?: MwlVisionConfig & VisionMapping;
 }
 
 @ValidatorConstraint({ name: 'atLeastOutboxCap', async: false })

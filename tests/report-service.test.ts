@@ -85,7 +85,13 @@ function makeConfig(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
         max_send_attempts: 3,
         report: { send_to_pacs: true },
         store: {},
-        mwl: { host: 'mwl.test', port: 104, called_ae: 'W', calling_ae: 'V' },
+        mwl: {
+            host: 'mwl.test',
+            port: 104,
+            called_ae: 'W',
+            calling_ae: 'V',
+            vision: { va_od: '0010,4000' },
+        },
         ...overrides,
     } as GatewayConfig;
 }
@@ -790,6 +796,26 @@ describe('recovery after a power cut', () => {
         await submitted(SCREENING, sampleReport(), null);
         expect((await storage.read(keys().pdf))!.subarray(0, 5).toString()).toBe('%PDF-');
         expect(await reportRows()).toHaveLength(1);
+    });
+});
+
+describe('no vision fields mapped', () => {
+    it('renders and keeps the PDF on the gateway, and sends nothing to the PACS', async () => {
+        build({ mwl: { host: 'mwl.test', port: 104, called_ae: 'W', calling_ae: 'V' } });
+        await register();
+        await acceptAll();
+
+        await service.submit(SCREENING, sampleReport(), null);
+        await service.sweep(); // waits for a build that runs after the answer
+
+        expect(await service.statusFor(SCREENING)).toMatchObject({
+            state: 'STORED',
+            reason: null,
+            gateway_capture_id: null,
+        });
+        expect(builder.buildEncapsulatedPdf).not.toHaveBeenCalled();
+        expect(await reportRows()).toHaveLength(0);
+        expect(await storage.exists(keys().pdf)).toBe(true);
     });
 });
 

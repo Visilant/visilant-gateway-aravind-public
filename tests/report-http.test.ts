@@ -101,7 +101,13 @@ beforeEach(async () => {
         retention_keep_count: 10,
         max_send_attempts: 1,
         report: { send_to_pacs: true },
-        mwl: { host: 'synthetic', port: 104, called_ae: 'W', calling_ae: 'V' },
+        mwl: {
+            host: 'synthetic',
+            port: 104,
+            called_ae: 'W',
+            calling_ae: 'V',
+            vision: { va_od: '0010,4000' },
+        },
     } as GatewayConfig;
     Container.set(CONFIG, config);
     Container.set(DATABASE, database);

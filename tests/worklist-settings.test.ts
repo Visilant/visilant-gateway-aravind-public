@@ -14,11 +14,11 @@ const config = () =>
 const filters = { requested_procedure_id: '', modality: '', scheduled_station_ae: 'VISILANT' };
 
 test('saving filters is durable, atomic for readers, and restored before serving after restart', async () => {
-    let saved: string | null = null;
+    const saved = new Map<string, string>();
     const repository = {
-        get: async () => saved,
-        set: async (_key: string, value: string) => {
-            saved = value;
+        get: async (key: string) => saved.get(key) ?? null,
+        set: async (key: string, value: string) => {
+            saved.set(key, value);
         },
     };
     const settings = config(),

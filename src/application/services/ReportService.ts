@@ -34,6 +34,7 @@ import {
     type ReportRejectReason,
     type ScreeningReport,
 } from '../../domain/report';
+import { mappedVisionFields } from '../../domain/vision';
 import { CONFIG, LOGGER } from '../../tokens';
 import { RetentionService } from './RetentionService';
 import { reportFileKeys } from './storageKeys';
@@ -505,7 +506,11 @@ export class ReportService {
         const pdfPath = await this.storage.write(keys.pdf, rendered.pdf);
         const now = new Date().toISOString();
 
-        if (!this.config.report.send_to_pacs) {
+        // Without VA and BCVA the rules that read vision never fire, and a Routine report
+        // filed in the PACS would read as a full assessment. Until the site maps its vision
+        // fields (mwl.vision, docs/worklist.md#vision-fields), the PDF stays on the gateway.
+        const visionMapped = mappedVisionFields(this.config.mwl.vision).length > 0;
+        if (!this.config.report.send_to_pacs || !visionMapped) {
             await this.finish(report, manifest, {
                 state: 'FILED',
                 capture_id: null,
@@ -514,7 +519,11 @@ export class ReportService {
                 last_error: null,
             });
             this.logger.info(
-                `screening ${screeningId}: report rendered and kept on the gateway (report.send_to_pacs is off)`,
+                `screening ${screeningId}: report rendered and kept on the gateway (${
+                    this.config.report.send_to_pacs
+                        ? 'no vision fields are mapped in the worklist settings'
+                        : 'report.send_to_pacs is off'
+                })`,
             );
             return;
         }

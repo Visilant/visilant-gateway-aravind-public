@@ -78,3 +78,29 @@ export function getSequence(dataset: DicomJsonDataset, tag: string): DicomJsonDa
         (item): item is DicomJsonDataset => typeof item === 'object' && item !== null,
     );
 }
+
+// Every value of a text element joined with "\" (the DICOM multi-value separator), for a
+// field that may pack several values. An element dcm2json could not type (VR UN, often a
+// private tag) arrives as base64 InlineBinary and is decoded as text.
+export function getText(dataset: DicomJsonDataset | undefined, tag: string): string | null {
+    const element = dataset?.[tag] as { Value?: unknown[]; InlineBinary?: unknown } | undefined;
+    if (!element) return null;
+    if (Array.isArray(element.Value)) {
+        const parts = element.Value.map(value =>
+            value && typeof value === 'object'
+                ? String((value as { Alphabetic?: unknown }).Alphabetic ?? '')
+                : value === null || value === undefined
+                  ? ''
+                  : String(value),
+        );
+        return parts.join('\\').trim() || null;
+    }
+    if (typeof element.InlineBinary === 'string')
+        return (
+            Buffer.from(element.InlineBinary, 'base64')
+                .toString('latin1')
+                .replace(/\0/g, '')
+                .trim() || null
+        );
+    return null;
+}

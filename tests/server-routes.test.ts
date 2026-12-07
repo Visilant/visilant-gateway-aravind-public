@@ -263,6 +263,77 @@ test('only admins can preview and change filters; malformed and stale saves cann
     ).toBe(409);
 });
 
+test('only admins change vision fields; a wrong shape is refused without echoing it', async () => {
+    const admin = { Authorization: 'Bearer admin', 'Content-Type': 'application/json' };
+    const operator = { ...admin, Authorization: 'Bearer test' };
+    const snapshot = async () =>
+        (
+            (await (
+                await fetch(base + '/diagnostics/worklist/settings', { headers: admin })
+            ).json()) as {
+                data: { vision: { revision: string; source: string; mapped_fields: string[] } };
+            }
+        ).data.vision;
+    const empty = { va_od: '', va_os: '', bcva_od: '', bcva_os: '', text_tag: '', pattern: '' };
+    const before = await snapshot();
+    expect(before).toMatchObject({ source: 'config_file', mapped_fields: [] });
+    const send = (path: string, method: string, body: unknown, headers = admin) =>
+        fetch(base + '/diagnostics/worklist' + path, {
+            method,
+            headers,
+            body: JSON.stringify(body),
+        });
+    for (const [path, method] of [
+        ['/settings/vision', 'PUT'],
+        ['/settings/vision/reset', 'POST'],
+    ])
+        expect(
+            (await send(path, method, { ...empty, revision: before.revision }, operator)).status,
+        ).toBe(403);
+    const mixed = await send('/settings/vision', 'PUT', {
+        ...empty,
+        va_od: '0011,1001',
+        text_tag: '0040,1400',
+        pattern: '(?<va_os>CANARY)',
+        revision: before.revision,
+    });
+    expect(mixed.status).toBe(400);
+    const text = await mixed.text();
+    expect(text).toContain('not both');
+    expect(text).not.toContain('CANARY');
+    const badPreview = await send('/preview', 'POST', {
+        requested_procedure_id: '',
+        modality: '',
+        scheduled_station_ae: '',
+        vision: { ...empty, pattern: '(?<va_od>x)' },
+    });
+    expect(badPreview.status).toBe(400);
+    const preview = await send('/preview', 'POST', {
+        requested_procedure_id: '',
+        modality: '',
+        scheduled_station_ae: '',
+        vision: { ...empty, va_od: '0011,1001' },
+    });
+    expect(preview.status).toBe(200);
+    expect(await snapshot()).toEqual(before);
+    const saved = await send('/settings/vision', 'PUT', {
+        ...empty,
+        va_od: '0011,1001',
+        revision: before.revision,
+    });
+    expect(saved.status).toBe(200);
+    expect(await snapshot()).toMatchObject({ source: 'operator', mapped_fields: ['va_od'] });
+    expect(
+        (await send('/settings/vision', 'PUT', { ...empty, revision: before.revision })).status,
+    ).toBe(409);
+    const reset = await send('/settings/vision/reset', 'POST', {
+        ...empty,
+        revision: (await snapshot()).revision,
+    });
+    expect(reset.status).toBe(200);
+    expect(await snapshot()).toEqual(before);
+});
+
 test('incoming records require admin auth, are not cached, and never enter support reports or archives', async () => {
     await recorder.start(path.join(directory, 'diagnostics'));
     const route = base + '/diagnostics/worklist/inspect';

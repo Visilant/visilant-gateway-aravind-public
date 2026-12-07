@@ -471,6 +471,51 @@
         requested_procedure_id: 'Procedure ID',
         modality: 'Modality',
     };
+    const visionLabels = {
+        va_od: 'VA right eye (va_od)',
+        va_os: 'VA left eye (va_os)',
+        bcva_od: 'BCVA right eye (bcva_od)',
+        bcva_os: 'BCVA left eye (bcva_os)',
+    };
+    const visionClassLabels = {
+        not_sent: 'Not sent or empty',
+        placeholder: 'Placeholder (-, NA, F&F)',
+        pattern_no_match: 'Text did not match the pattern',
+        near_vision: 'Near vision (N6, N8…)',
+        unrecognised: 'Not a recognised value',
+    };
+    const STEP_PREFIX = '0040,0100[0].';
+    // Mapped tags as DICOM JSON keys, split into top-level and scheduled-step tags.
+    const visionTagKeys = vision => {
+        const tags = vision?.text_tag
+            ? [['text_tag', vision.text_tag]]
+            : Object.keys(visionLabels)
+                  .filter(key => vision?.[key])
+                  .map(key => [key, vision[key]]);
+        const key = tag => tag.replace(STEP_PREFIX, '').replace(',', '').toUpperCase();
+        return {
+            top: tags
+                .filter(([, tag]) => !tag.startsWith(STEP_PREFIX))
+                .map(([name, tag]) => [key(tag), `Vision ${name}`]),
+            step: tags
+                .filter(([, tag]) => tag.startsWith(STEP_PREFIX))
+                .map(([name, tag]) => [key(tag), `Vision ${name}`]),
+        };
+    };
+    const visionSummary = candidate =>
+        candidate.vision_missing
+            ? `<br>Vision: ${esc(
+                  [
+                      ...Object.entries(candidate.vision || {}).map(
+                          ([field, value]) => `${field} ${value}`,
+                      ),
+                      ...Object.entries(candidate.vision_missing).map(
+                          ([field, reason]) =>
+                              `${field} left out (${visionClassLabels[reason] || reason})`,
+                      ),
+                  ].join(' · ') || 'none',
+              )}`
+            : '';
     // JSON values retain leading zeros, padding and all PN components. Never insert
     // hospital-provided markup or turn BulkDataURI values into fetched resources.
     const incomingFields = (dataset, fields) =>
@@ -508,6 +553,14 @@
               query[key] || '(no filter)',
           ]),
           ['Date / patient / accession matching filters', 'None'],
+          [
+              'Vision fields',
+              query.vision
+                  ? Object.entries(query.vision)
+                        .map(([key, value]) => `${key} ${value}`)
+                        .join(' · ')
+                  : '(not mapped)',
+          ],
       ])}
       <p>Values are shown as JSON: <code>[""]</code> is an empty string; “Not sent” means the tag was absent. Accepted mapping does not establish phone display or hospital completion. Completion-filter totals are in the explanation above.</p>
       ${result.omitted_records || result.omitted_candidate_details ? `<p class="amber">Inspection limit reached: ${esc(result.omitted_records)} whole records and ${esc(result.omitted_candidate_details)} candidate details omitted. Identifiers in displayed records have not been shortened. Use AEH-confirmed filters to narrow the query.</p>` : ''}
@@ -516,7 +569,8 @@
               ? result.records
                     .map(record => {
                         const dataset = JSON.parse(record.dicom_json),
-                            steps = dataset['00400100']?.Value;
+                            steps = dataset['00400100']?.Value,
+                            visionTags = visionTagKeys(query.vision);
                         return `<article class="incoming-record"><h3>Received dataset ${esc(record.dataset_index)}</h3>
           ${incomingFields(dataset, [
               ['00080050', 'Accession Number'],
@@ -526,6 +580,7 @@
               ['00401001', 'Requested Procedure ID'],
               ['00321060', 'Requested Procedure Description'],
               ['00081030', 'Study Description'],
+              ...visionTags.top,
           ])}
           ${
               Array.isArray(steps)
@@ -540,12 +595,13 @@
                                     ['00400007', 'Step Description'],
                                     ['00400002', 'Start date'],
                                     ['00400003', 'Start time'],
+                                    ...visionTags.step,
                                 ])}`,
                         )
                         .join('')
                   : '<p>No scheduled step values received.</p>'
           }
-          ${record.candidates.length ? record.candidates.map(candidate => `<p><strong>${esc(candidate.step_index == null ? 'Fallback candidate' : `Step ${candidate.step_index}`)}: ${esc(outcomes[candidate.outcome])}</strong>${candidate.effective_study_uid ? `<br>Gateway Study UID (${esc(candidate.study_uid_source)}): <code>${esc(candidate.effective_study_uid)}</code>` : ''}</p>`).join('') : '<p>Candidate mapping details unavailable; inspect the failed stage or limits above.</p>'}
+          ${record.candidates.length ? record.candidates.map(candidate => `<p><strong>${esc(candidate.step_index == null ? 'Fallback candidate' : `Step ${candidate.step_index}`)}: ${esc(outcomes[candidate.outcome])}</strong>${candidate.effective_study_uid ? `<br>Gateway Study UID (${esc(candidate.study_uid_source)}): <code>${esc(candidate.effective_study_uid)}</code>` : ''}${visionSummary(candidate)}</p>`).join('') : '<p>Candidate mapping details unavailable; inspect the failed stage or limits above.</p>'}
           <details><summary>All received DICOM JSON fields</summary><pre class="incoming-json">${esc(JSON.stringify(dataset, null, 2))}</pre></details></article>`;
                     })
                     .join('')
@@ -575,6 +631,11 @@
             advice.push(
                 'Check the saved filters and ask AEH whether a synthetic anterior order is published for this station. No date is assumed.',
             );
+        const v = check.vision;
+        if (v?.mapped_fields.length && (v.rows_with_missing || v.rows_with_unrecognised))
+            advice.push(
+                `${v.rows_with_missing + v.rows_with_unrecognised === 1 ? 'A usable row lacks' : 'Usable rows lack'} a vision value: ${v.rows_with_missing} with a value missing, ${v.rows_with_unrecognised} with a value the gateway does not recognise. Their reports print Not available for those values. Inspect incoming records to see what the hospital sends, and check the vision tags with AEH.`,
+            );
         if (c.hidden_completed_rows)
             advice.push(
                 'Orders already marked completed by this gateway are hidden. Inspect Screenings and Queue for delivery evidence.',
@@ -587,7 +648,7 @@
             );
         return `<section class="worklist-result" aria-label="Worklist explanation"><h2>${esc(check.outcome === 'rows_available' && (c.rejected_rows || c.invalid_json) ? 'Usable orders found; some need attention' : checkOutcomes[check.outcome])}</h2>
       <p>${esc(checkSources[check.source])} · ${esc(date(check.started_at))} · ${esc(check.duration_ms)} ms</p>
-      ${check.source === 'filter_preview' ? '<p class="amber">Preview check. Running it did not save the filters.</p>' : ''}
+      ${check.source === 'filter_preview' ? '<p class="amber">Preview check. Running it did not save the filters or vision fields.</p>' : ''}
       ${check.outcome === 'failed' ? `<p class="error">Stopped at ${esc(check.stage)}. Counts are partial; “Not reached” is not zero.</p>` : ''}
       <ol class="worklist-stages">${[
           ['Hospital files', c.extracted_files],
@@ -615,6 +676,26 @@
           ['Invalid JSON responses', c.invalid_json],
           ['Study UID derived because absent', c.derived_study_uid],
           [
+              'Vision fields read',
+              check.vision?.mapped_fields.length
+                  ? check.vision.mapped_fields.join(', ')
+                  : 'Not mapped',
+          ],
+          ...(check.vision?.mapped_fields.length
+              ? [
+                    ['Rows with every mapped vision value', check.vision.rows_complete],
+                    ['Rows with a vision value missing', check.vision.rows_with_missing],
+                    [
+                        'Rows with a vision value not recognised',
+                        check.vision.rows_with_unrecognised,
+                    ],
+                    ...Object.entries(visionClassLabels).map(([key, label]) => [
+                        `Vision values left out: ${label}`,
+                        check.vision.classes[key],
+                    ]),
+                ]
+              : []),
+          [
               'Active filter fields (values excluded)',
               Object.entries(check.filters)
                   .filter(([, active]) => active)
@@ -632,6 +713,12 @@
             api('/diagnostics/worklist'),
             api('/diagnostics/worklist/settings'),
         ]);
+        const vision = settings.vision || {
+            vision: {},
+            mapped_fields: [],
+            source: 'config_file',
+            revision: '',
+        };
         return `<div class="crumbs"><a href="#/diagnostics">Diagnostics</a> › Worklist</div><h1>Explain this worklist</h1>
       <p>Refresh Patients to Screen on the phone, then refresh these results. A gateway-only check queries the hospital directly and reads recorded completion state.</p>
       <div class="toolbar"><button data-action="check-refresh">Refresh results</button><button data-action="worklist-check">Run gateway-only check</button><button data-action="worklist-support">Download support summary</button></div>
@@ -654,8 +741,67 @@
       ${settings.can_edit ? '<div class="toolbar"><button type="button" data-action="worklist-preview">Preview these filters</button><button type="submit">Save filters</button><button type="button" data-action="worklist-reset">Restore config-file filters</button></div>' : '<p class="muted">An administrator account is needed to change filters.</p>'}
       <p class="error" role="alert"></p></form>
       <p>Previewing queries the hospital without saving. Saving affects which orders every connected phone sees. These controls cannot fill an empty hospital order number.</p>
+      <h2>Vision fields</h2><p>Which worklist tags carry visual acuity (VA) and best corrected visual acuity (BCVA) for the screening report. Use either one tag per value, or one text tag and a pattern whose named groups are <code>va_od</code>, <code>va_os</code>, <code>bcva_od</code> and <code>bcva_os</code>. Write a tag as <code>GGGG,EEEE</code>, or <code>0040,0100[0].GGGG,EEEE</code> for a tag inside the scheduled step. Blank means not read. Inspect incoming records to find the tags.</p>
+      <p>Current source: ${vision.source === 'operator' ? 'saved in this dashboard (overrides the config file)' : 'config file'}. Fields read: ${esc(vision.mapped_fields.join(', ') || 'none')}.</p>
+      <form id="worklist-vision" data-revision="${esc(vision.revision)}" class="worklist-filters"><fieldset ${settings.can_edit ? '' : 'disabled'}><legend>One tag per value</legend>
+      ${Object.entries(visionLabels)
+          .map(
+              ([key, label]) =>
+                  `<label>${esc(label)}<input name="${esc(key)}" value="${esc(vision.vision[key] ?? '')}" maxlength="22" placeholder="GGGG,EEEE" autocomplete="off"></label>`,
+          )
+          .join('')}</fieldset>
+      <fieldset ${settings.can_edit ? '' : 'disabled'}><legend>Or one text tag and a pattern</legend>
+      <label>Text tag<input name="text_tag" value="${esc(vision.vision.text_tag ?? '')}" maxlength="22" placeholder="GGGG,EEEE" autocomplete="off"></label>
+      <label>Pattern<input name="pattern" value="${esc(vision.vision.pattern ?? '')}" maxlength="512" placeholder="RE (?&lt;va_od&gt;\\S+) LE (?&lt;va_os&gt;\\S+)" autocomplete="off"></label></fieldset>
+      ${settings.can_edit ? '<div class="toolbar"><button type="button" data-action="worklist-vision-preview">Preview these vision fields</button><button type="submit">Save vision fields</button><button type="button" data-action="worklist-vision-reset">Restore config-file vision fields</button></div>' : '<p class="muted">An administrator account is needed to change vision fields.</p>'}
+      <p class="error" role="alert"></p></form>
+      <p>A preview uses the filters above and these vision fields, and shows counts only. Values are normalised to 6/5 to 6/60, 5/60 to 1/60 (optional P), CF, HM, PL and NPL; anything else is left out and counted.</p>
       <p><a href="#/health">Connection health</a> · <a href="#/screenings">Screenings</a> · <a href="#/queue">Image delivery queue</a></p>`;
     }
+    const formVision = form =>
+        Object.fromEntries(
+            [...Object.keys(visionLabels), 'text_tag', 'pattern'].map(key => [
+                key,
+                form.elements[key].value.trim(),
+            ]),
+        );
+    document.addEventListener('submit', async event => {
+        if (event.target.id !== 'worklist-vision') return;
+        event.preventDefault();
+        const form = event.target,
+            version = routeVersion,
+            fields = formVision(form);
+        if (
+            !confirm(
+                `Read vision from these tags for every screening report?\n${
+                    Object.entries(fields)
+                        .filter(([, value]) => value)
+                        .map(([key, value]) => `${key}: ${value}`)
+                        .join('\n') || '(no vision fields: none are read)'
+                }`,
+            )
+        )
+            return;
+        const button = form.querySelector('[type="submit"]');
+        button.disabled = true;
+        try {
+            await api('/diagnostics/worklist/settings/vision', {
+                method: 'PUT',
+                body: JSON.stringify({ ...fields, revision: form.dataset.revision }),
+            });
+            if (version !== routeVersion) return;
+            notice = 'Vision fields saved. Refresh the phone to use them.';
+            await render(false);
+        } catch (error) {
+            if (isUnreachable(error)) reconnect.lost();
+            if (version === routeVersion)
+                form.querySelector('.error').textContent = isUnreachable(error)
+                    ? NOT_DONE
+                    : error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
     const formFilters = form =>
         Object.fromEntries(
             Object.keys(filterLabels).map(key => [key, form.elements[key].value.trim()]),
@@ -975,17 +1121,31 @@
                     );
                 return;
             }
-            if (action === 'worklist-check' || action === 'worklist-preview') {
+            if (
+                action === 'worklist-check' ||
+                action === 'worklist-preview' ||
+                action === 'worklist-vision-preview'
+            ) {
                 clearInspection();
                 const operation = inspectionVersion;
                 const form = document.getElementById('worklist-filters');
-                const preview = action === 'worklist-preview';
+                const visionForm = document.getElementById('worklist-vision');
+                const preview = action !== 'worklist-check';
+                const withVision = action === 'worklist-vision-preview';
                 if (preview && !form.reportValidity()) return;
+                if (withVision && !visionForm.reportValidity()) return;
                 const target = document.getElementById('worklist-result');
                 target.innerHTML = '<p role="status">Checking the hospital worklist…</p>';
                 const check = await api(`/diagnostics/worklist/${preview ? 'preview' : 'check'}`, {
                     method: 'POST',
-                    ...(preview ? { body: JSON.stringify(formFilters(form)) } : {}),
+                    ...(preview
+                        ? {
+                              body: JSON.stringify({
+                                  ...formFilters(form),
+                                  ...(withVision ? { vision: formVision(visionForm) } : {}),
+                              }),
+                          }
+                        : {}),
                 });
                 if (version === routeVersion && operation === inspectionVersion)
                     target.innerHTML = explanation(check);
@@ -1005,6 +1165,21 @@
                 });
                 if (version !== routeVersion) return;
                 notice = 'Config-file filters restored. Refresh the phone.';
+            }
+            if (action === 'worklist-vision-reset') {
+                if (
+                    !confirm(
+                        'Restore the vision fields from the config file loaded at startup? This affects every screening report.',
+                    )
+                )
+                    return;
+                const form = document.getElementById('worklist-vision');
+                await api('/diagnostics/worklist/settings/vision/reset', {
+                    method: 'POST',
+                    body: JSON.stringify({ ...formVision(form), revision: form.dataset.revision }),
+                });
+                if (version !== routeVersion) return;
+                notice = 'Config-file vision fields restored. Refresh the phone.';
             }
             if (action === 'archive') {
                 await download(`/diagnostics/segments/${pathId(button.dataset.id)}/archive`);

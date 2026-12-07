@@ -13,8 +13,9 @@ import {
 import type { Response } from 'express';
 import { Service } from 'typedi';
 import {
-    WorklistFiltersDto,
+    PreviewWorklistDto,
     SaveWorklistFiltersDto,
+    SaveWorklistVisionDto,
 } from '../../application/dto/worklist-diagnostics.dto';
 import {
     WorklistService,
@@ -23,6 +24,8 @@ import {
 import {
     WorklistSettingsService,
     StaleWorklistSettingsError,
+    InvalidVisionMappingError,
+    visionMapping,
 } from '../../application/services/WorklistSettingsService';
 import { WorklistDiagnosticsService } from '../../application/services/WorklistDiagnosticsService';
 import { UserEntity, UserRole } from '../../infrastructure/database/entities';
@@ -44,7 +47,11 @@ export class WorklistDiagnosticsController {
     @Get('/settings')
     @Header('Cache-Control', 'no-store')
     settingsSnapshot(@CurrentUser() user: UserEntity) {
-        return { ...this.settings.snapshot(), can_edit: user.role === UserRole.ADMIN };
+        return {
+            ...this.settings.snapshot(),
+            vision: this.settings.visionSnapshot(),
+            can_edit: user.role === UserRole.ADMIN,
+        };
     }
     @Post('/check')
     @Header('Cache-Control', 'no-store')
@@ -68,9 +75,13 @@ export class WorklistDiagnosticsController {
     @Post('/preview')
     @Header('Cache-Control', 'no-store')
     @Authorized(UserRole.ADMIN)
-    async preview(@Body() body: WorklistFiltersDto) {
+    async preview(@Body() body: PreviewWorklistDto) {
         try {
-            return await this.worklist.probe(body);
+            const { vision, ...filters } = body;
+            return await this.worklist.probe(
+                filters,
+                vision ? visionMapping(vision, 'previewed') : undefined,
+            );
         } catch (error) {
             throw mapError(error);
         }
@@ -95,6 +106,26 @@ export class WorklistDiagnosticsController {
             throw mapError(error);
         }
     }
+    @Put('/settings/vision')
+    @Header('Cache-Control', 'no-store')
+    @Authorized(UserRole.ADMIN)
+    async saveVision(@Body() body: SaveWorklistVisionDto) {
+        try {
+            return await this.settings.saveVision(body);
+        } catch (error) {
+            throw mapError(error);
+        }
+    }
+    @Post('/settings/vision/reset')
+    @Header('Cache-Control', 'no-store')
+    @Authorized(UserRole.ADMIN)
+    async resetVision(@Body() body: SaveWorklistVisionDto) {
+        try {
+            return await this.settings.saveVision(body, true);
+        } catch (error) {
+            throw mapError(error);
+        }
+    }
     @Get('/support')
     @Header('Cache-Control', 'no-store')
     support(@Res() res: Response) {
@@ -107,6 +138,7 @@ export class WorklistDiagnosticsController {
 }
 
 function mapError(error: unknown): unknown {
+    if (error instanceof InvalidVisionMappingError) return new HttpError(400, error.message);
     return error instanceof WorklistProbeBusyError || error instanceof StaleWorklistSettingsError
         ? new HttpError(409, error.message)
         : error;

@@ -410,6 +410,19 @@ test.each([true, false])(
                               },
                               source: 'operator',
                               revision: 'revision',
+                              vision: {
+                                  vision: {
+                                      va_od: '0011,1001',
+                                      va_os: '',
+                                      bcva_od: '',
+                                      bcva_os: '',
+                                      text_tag: '',
+                                      pattern: '',
+                                  },
+                                  mapped_fields: ['va_od'],
+                                  source: 'operator',
+                                  revision: 'vision-revision',
+                              },
                               can_edit: admin,
                           }
                         : worklistReport,
@@ -425,6 +438,9 @@ test.each([true, false])(
         expect(ui.root.innerHTML).not.toContain('<SYNTHETIC>');
         expect(ui.root.innerHTML.includes('data-action="worklist-preview"')).toBe(admin);
         expect(ui.root.innerHTML.includes('data-action="worklist-inspect"')).toBe(admin);
+        expect(ui.root.innerHTML).toContain('value="0011,1001"');
+        expect(ui.root.innerHTML).toContain('Fields read: va_od');
+        expect(ui.root.innerHTML.includes('data-action="worklist-vision-preview"')).toBe(admin);
         expect(
             ui.fetch.mock.calls.every(([, init]) => !init?.method || init.method === 'GET'),
         ).toBe(true);

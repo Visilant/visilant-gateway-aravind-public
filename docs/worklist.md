@@ -61,6 +61,7 @@ key** (please send this field back).
 | &nbsp;&nbsp;(0040,0006) | Scheduled Performing Physician's Name | return | |
 | &nbsp;&nbsp;(0040,0007) | Scheduled Procedure Step Description | return | |
 | &nbsp;&nbsp;(0040,0009) | Scheduled Procedure Step ID | return | |
+| any | The vision tags | return, once each, only when mapped | `mwl.vision` or the saved vision fields; see [Vision fields](#vision-fields) |
 
 There is **no date filter by default**. The worklist is expected to hold only open orders,
 and a "today only" filter would hide an order booked yesterday for a patient who is
@@ -111,6 +112,71 @@ These are DICOM rules. The worklist server applies them, not the gateway.
 - Date matching accepts a single date `20261010`, a range `20261001-20261031`, or an open
   range `20261001-` or `-20261031`.
 
+## Vision fields
+
+The screening report shows visual acuity (VA) and best corrected visual acuity (BCVA) for
+each eye. The gateway reads them from the worklist when someone has said which tags carry
+them, and adds `va_od`, `va_os`, `bcva_od` and `bcva_os` to the row. OD is the right eye,
+OS the left. Without a mapping (the default) rows carry none of these keys, and the report
+prints Not available.
+
+Code: `src/domain/vision.ts`, `WorklistService` (`visionReader`), `WorklistClient.buildKeys`.
+
+Two shapes, in `mwl.vision` in `config.json` or as **Vision fields** in the dashboard. Use
+one or the other, not both:
+
+```json
+"vision": { "va_od": "0011,1001", "va_os": "0011,1002", "bcva_od": "0011,1003", "bcva_os": "0011,1004" }
+```
+
+Any subset of the four keys, one tag each. Or one text tag that holds several values, and a
+pattern that splits it:
+
+```json
+"vision": { "text_tag": "0040,1400", "pattern": "RE (?<va_od>\\S+) LE (?<va_os>\\S+)" }
+```
+
+- A tag is written `GGGG,EEEE`, standard or private, at the top level of the response. For
+  a tag inside the Scheduled Procedure Step write `0040,0100[0].GGGG,EEEE`; it is read from
+  each step, so each row gets the value of its own step. Command, file-meta and item tags
+  and the step sequence itself are refused.
+- The gateway asks for each mapped tag as a return key. A tag it already asks for (for
+  example Requested Procedure Description) is not sent twice. A private tag is requested by
+  number only, without its private creator: check with **Inspect incoming records** that the
+  server sends it. A value received without a known VR (`UN`) is read as text.
+- The pattern is a JavaScript regular expression, matched **case-insensitively** against
+  the text (all values of the element, joined with `\`; at most the first 1,024
+  characters). Its named groups must be among `va_od`, `va_os`, `bcva_od` and `bcva_os`,
+  and at least one is required. A field whose group does not take part in the match is
+  missing.
+
+### Normalisation
+
+Each value is trimmed, upper-cased and runs of spaces collapsed. Then:
+
+| Received | Becomes |
+|---|---|
+| `6/5`, `6/6`, `6/9`, `6/12`, `6/18`, `6/24`, `6/36`, `6/60`, with an optional `P` (partial) | as received, for example `6/12P` |
+| `5/60` to `1/60`, with an optional `P` | as received |
+| `HM` | `HM` |
+| `CF`, `CFCF`, `CF` with a distance (`CF 1M`, `CF @ 2FT`) | `CF` |
+| `LP`, `LP+`, `PL`, `PL+`, `PR`, `PR+`, `LP WITH PR` | `PL` |
+| `NLP`, `NPL` | `NPL` |
+| `FIXING & FOLLOWING`, `F&F`, `-`, `NA`, `N/A`, empty or absent | left out, counted as missing |
+| Near vision (`N6`, `N8`…) and anything else | left out, counted as not recognised |
+
+Nothing is guessed: a value not in this table is left out of the row, never approximated.
+
+### What the dashboard shows
+
+A check, preview or support summary counts, over the usable rows, the rows with every mapped
+value, the rows with a value missing and the rows with a value not recognised, and the
+left-out values by reason (not sent, placeholder, text did not match the pattern, near
+vision, not recognised). It never holds a received or normalised value. The values per row
+appear only in **Inspect incoming records**: the received tag values with the other
+fields, and under each candidate the normalised values and why each other field was left
+out.
+
 ## What the gateway does with the responses
 
 1. One response can have several scheduled steps. Each step becomes **one row** on the
@@ -125,7 +191,10 @@ These are DICOM rules. The worklist server applies them, not the gateway.
    share a study.
 4. Patient's Sex is reduced to `M`, `F` or `O`.
 5. Names and dates stay in DICOM form (`FAMILY^GIVEN`, `YYYYMMDD`). The phone formats them.
-6. Orders that already have a completed screening are removed from the list, even if the
+6. When vision fields are mapped, the normalised VA and BCVA values are added
+   ([Vision fields](#vision-fields)). The phone sends them back unchanged in
+   `worklist_entry` with each photograph.
+7. Orders that already have a completed screening are removed from the list, even if the
    worklist server still returns them. An order with a screening in progress carries its
    delivery status (`submission`).
 
@@ -155,6 +224,11 @@ The row returned to the phone is defined in `src/application/dto/worklist.dto.ts
    procedure description is not a procedure ID. **Restore config-file filters** removes the
    saved override and returns to the values loaded from `config.json` at start-up. Only
    one check, preview or inspection runs at a time; a second one returns 409.
+   Under **Vision fields**, an administrator enters the VA and BCVA tags (or a text tag and
+   pattern), selects **Preview these vision fields** (it uses the filters in the form above
+   and shows counts only), then **Save vision fields**. **Restore config-file vision
+   fields** returns to `mwl.vision`. A save with both shapes, an incomplete text shape or a
+   pattern that does not compile is refused with the reason.
 7. For a local support call, an administrator can select **Inspect incoming records**.
    This runs a fresh gateway-only query using the saved filters. The screen shows the
    endpoint and filters used, actual accession and patient identifiers, incoming Study

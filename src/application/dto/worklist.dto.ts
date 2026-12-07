@@ -112,6 +112,29 @@ export class WorklistEntryDto {
     @ValidateNested()
     @Type(() => ScheduledStepDto)
     scheduled?: ScheduledStepDto;
+
+    // Visual acuity and best corrected visual acuity per eye, read from the tags in
+    // mwl.vision and normalised (6/9, 6/12P, 3/60, CF, HM, PL, NPL). Absent when not
+    // mapped, not sent or not recognised. See docs/worklist.md#vision-fields.
+    @IsOptional()
+    @IsString()
+    @MaxLength(32)
+    va_od?: string;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(32)
+    va_os?: string;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(32)
+    bcva_od?: string;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(32)
+    bcva_os?: string;
 }
 
 export class WorklistQueryDto {

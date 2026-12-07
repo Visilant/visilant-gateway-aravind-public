@@ -132,6 +132,14 @@ On the gateway computer:
    worklist and PACS as reachable.
 2. Open the dashboard from that page and sign in with the same account as before.
 3. Images that were waiting for the PACS before the update are delivered within a few minutes.
+4. **First installation only: map the vision fields.** In the dashboard open **Diagnostics →
+   Explain this worklist** and select **Inspect incoming records** while a made-up
+   anterior-segment test order, with VA and BCVA entered, is open in Freedom. In the
+   received record find the tags that hold right- and left-eye VA and BCVA (Aravind IT can
+   confirm them). Enter them under **Vision fields**, one tag per value, or the text tag and
+   a pattern if Freedom puts them in one field. Select **Preview these vision fields**: the
+   rows with every mapped value should match the open orders that have acuity entered. Then
+   **Save vision fields**. Close the inspected records with **Clear records**.
 
 ### 5. Install the new app on each phone
 

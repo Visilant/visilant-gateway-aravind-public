@@ -127,6 +127,11 @@ excluded even if C-FIND continues returning them. Multiple scheduled steps are s
 rows. Identity is the exact scope, accession, Study UID and scheduled step (absence is
 not a wildcard).
 
+Rows may also carry `va_od`, `va_os`, `bcva_od` and `bcva_os` (strings of at most 32
+characters, for example `6/9`, `6/12P`, `CF`, `HM`, `PL`, `NPL`) when the worklist's
+vision fields are mapped and the value is recognised; absent otherwise. They are accepted
+back in `worklist_entry`. See [worklist.md](worklist.md#vision-fields).
+
 ### Source scope
 
 `source_scope` is a SHA-256 over the configured `centre_code` and the worklist's
@@ -295,10 +300,12 @@ independently, so overlapping requests remain distinct.
 | `GET` | `/diagnostics/worklist` | Schema version 1, safe runtime/build metadata and newest-finished-first history (up to 20 checks in this process). |
 | `POST` | `/diagnostics/worklist/check` | Run a gateway-only check using saved filters; no body. |
 | `POST` | `/diagnostics/worklist/inspect` | ADMIN; fresh gateway-only query using saved filters; no body. Returns actual incoming records for temporary local inspection. |
-| `GET` | `/diagnostics/worklist/settings` | Effective filters, startup file defaults, source, revision and `can_edit`. |
-| `POST` | `/diagnostics/worklist/preview` | ADMIN; query with proposed filters without saving. |
+| `GET` | `/diagnostics/worklist/settings` | Effective filters, startup file defaults, source, revision and `can_edit`; `vision` holds the same for the vision fields, with `mapped_fields`. |
+| `POST` | `/diagnostics/worklist/preview` | ADMIN; query with proposed filters, and optionally proposed `vision` fields, without saving. |
 | `PUT` | `/diagnostics/worklist/settings` | ADMIN; save all three filters and apply them to future queries. |
 | `POST` | `/diagnostics/worklist/settings/reset` | ADMIN; restore startup file filters and remove the persistent override. |
+| `PUT` | `/diagnostics/worklist/settings/vision` | ADMIN; save all six vision fields (`va_od`, `va_os`, `bcva_od`, `bcva_os`, `text_tag`, `pattern`; empty means not mapped) with `revision`. 400 with the reason for a wrong shape, 409 when stale. |
+| `POST` | `/diagnostics/worklist/settings/vision/reset` | ADMIN; restore `mwl.vision` from the startup file and remove the persistent override. |
 | `GET` | `/diagnostics/worklist/support` | Download the report as `gateway-worklist-support.json` (unenveloped JSON). |
 
 Preview accepts exactly `requested_procedure_id`, `modality`, and `scheduled_station_ae`,

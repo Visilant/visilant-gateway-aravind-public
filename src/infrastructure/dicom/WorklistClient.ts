@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { Inject, Service } from 'typedi';
 import type { MwlNodeConfig } from '../../config';
+import { visionTags } from '../../domain/vision';
 import { LOGGER } from '../../tokens';
 import type { Logger } from '../logger';
 import { DicomClient, DicomTimeoutError, ToolMissingError } from './DicomClient';
@@ -179,6 +180,12 @@ export class WorklistClient extends DicomClient {
             keys.push('-k', value ? `${key}=${value}` : key);
         };
 
+        // Vision tags (mwl.vision) are return keys. A tag already requested above is not
+        // sent twice.
+        const vision = visionTags(node.vision);
+        for (const { tag } of vision.filter(item => !item.inStep))
+            if (!(RETURN_KEYS as string[]).includes(tag)) add(tag);
+
         sps(Tag.Modality, node.modality);
         sps(Tag.ScheduledStationAETitle, node.scheduled_station_ae);
         sps(Tag.ScheduledProcedureStepStartDate, query.scheduledDate);
@@ -190,6 +197,8 @@ export class WorklistClient extends DicomClient {
             )
                 sps(tag);
         }
+        for (const { tag } of vision.filter(item => item.inStep))
+            if (!(SPS_RETURN_KEYS as string[]).includes(tag)) sps(tag);
 
         return keys;
     }

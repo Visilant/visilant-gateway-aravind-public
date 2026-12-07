@@ -62,6 +62,29 @@ describe('WorklistClient', () => {
         expect(withDate.some(a => a.endsWith('0040,0002=20260101'))).toBe(true);
     });
 
+    it('requests mapped vision tags as return keys, once, top level or inside the step', async () => {
+        const separate = await capture({
+            ...NODE,
+            vision: {
+                va_od: '0011,1001',
+                va_os: '0011,1001',
+                bcva_od: '0040,0100[0].0011,1003',
+                bcva_os: '0040,1001',
+            },
+        });
+        expect(separate.filter(a => a === '0011,1001')).toHaveLength(1);
+        expect(separate).toContain('0040,0100[0].0011,1003');
+        // Already requested as the procedure ID filter: not sent a second time.
+        expect(separate.filter(a => a.startsWith('0040,1001'))).toEqual(['0040,1001=ASI01']);
+        const packed = await capture({
+            ...NODE,
+            vision: { text_tag: '0040,1400', pattern: '(?<va_od>\\S+)' },
+        });
+        expect(packed).toContain('0040,1400');
+        const none = await capture(NODE);
+        expect(none.some(a => a.startsWith('0011,') || a === '0040,1400')).toBe(false);
+    });
+
     it('counts converted and malformed responses separately and cleans temporary patient files', async () => {
         const client = new WorklistClient(logger as never);
         let directory = '';

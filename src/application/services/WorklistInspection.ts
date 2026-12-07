@@ -1,5 +1,6 @@
 import type { DicomJsonDataset } from '../../infrastructure/dicom';
 import type { WorklistEntryDto } from '../dto';
+import { VISION_FIELDS, type VisionClass, type VisionField } from '../../domain/vision';
 
 // Request-local only. Never attach this object to diagnostic history or recorder events.
 // Whole records are omitted at a limit, rather than silently shortening identifiers.
@@ -18,6 +19,10 @@ interface InspectedRecord {
         outcome: 'accepted' | 'missing_accession' | 'missing_patient_id' | 'missing_both';
         effective_study_uid: string | null;
         study_uid_source: 'received' | 'derived' | 'not_mapped';
+        // Only when vision fields are mapped: the normalised values the row carries, and
+        // why each other mapped field was left out.
+        vision?: Partial<Record<VisionField, string>>;
+        vision_missing?: Partial<Record<VisionField, VisionClass>>;
     }>;
 }
 
@@ -52,6 +57,7 @@ export class WorklistInspection {
         accession: boolean,
         patient: boolean,
         receivedUid: boolean,
+        visionMissing?: Partial<Record<VisionField, VisionClass>>,
     ): void {
         const record = this.records.get(index);
         if (!record) return;
@@ -71,6 +77,12 @@ export class WorklistInspection {
             effective_study_uid: entry?.study_instance_uid ?? null,
             study_uid_source: entry ? (receivedUid ? 'received' : 'derived') : 'not_mapped',
         };
+        if (entry && visionMissing) {
+            candidate.vision = Object.fromEntries(
+                VISION_FIELDS.filter(field => entry[field]).map(field => [field, entry[field]]),
+            );
+            candidate.vision_missing = visionMissing;
+        }
         const bytes = Buffer.byteLength(JSON.stringify(candidate));
         if (this.bytes + bytes > WORKLIST_INSPECTION_LIMITS.total_bytes) {
             this.omittedCandidates++;
