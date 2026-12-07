@@ -10,9 +10,10 @@ The gateway ran end to end with Aravind IT in a remote session on 9 October 2026
 phone read the worklist, and the photographs and the AI result arrived in the PACS. It is
 **not in production**. The worklist filter and the go-live list below are still open.
 
-Aravind tests each release the same way: Visilant sends a built bundle
-([windows-setup.md](windows-setup.md)), Aravind IT installs it on their own computer, and
-Visilant joins by remote session when needed. Visilant has no computer of its own that can
+Aravind installs each release the same way: Visilant sends the Windows installer and, for a new
+gateway computer, its certificate file; Aravind IT runs it on their own computer, and Visilant
+joins by remote session when needed. Steps, including the move from the ZIP bundle used until
+December 2026: [aravind-setup.md](aravind-setup.md). Visilant has no computer of its own that can
 reach Aravind's worklist or PACS, so every DICOM setting here was confirmed on Aravind's
 side, not from a specification.
 

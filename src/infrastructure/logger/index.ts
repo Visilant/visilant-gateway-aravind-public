@@ -1,6 +1,9 @@
 import { mkdirSync } from 'fs';
 import path from 'path';
 import winston from 'winston';
+import { redactFilePaths } from './redact';
+
+export { redactFilePaths };
 
 // Bounded so an unattended box cannot fill its disk: five files of 5 MB each. Winston
 // rotates the oldest file out when the current one reaches the size limit.
@@ -17,13 +20,15 @@ export interface LoggerOptions {
 // Console output is always kept: the service host captures stdout. When a directory is
 // configured (the Windows launcher sets it), the same lines are also written to a rotating
 // file, because a Windows task that captures no stdout otherwise loses every log line.
-// Callers must log only safe detail: never PHI and never err.message from execFile.
+// Callers must log only safe detail: never PHI and never err.message from execFile. As a
+// safety net, every line has paths to DICOM files cut to the file name (redact.ts).
 export function createLogger(options: LoggerOptions = {}): winston.Logger {
     const format = winston.format.combine(
         winston.format.timestamp(),
         winston.format.errors({ stack: true }),
         winston.format.printf(
-            ({ level, message, timestamp }) => `${timestamp} ${level}: ${message}`,
+            ({ level, message, timestamp }) =>
+                `${timestamp} ${level}: ${redactFilePaths(String(message))}`,
         ),
     );
     const transports: winston.transport[] = [new winston.transports.Console()];

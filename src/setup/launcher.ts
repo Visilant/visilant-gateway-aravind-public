@@ -18,6 +18,7 @@ import { CertificateCheck } from '../certificate/CertificateCheck';
 import { CertificateInstaller } from '../certificate/CertificateInstaller';
 import { CertificateStore } from '../certificate/CertificateStore';
 import { loadVisilantRoot } from '../certificate/root';
+import { installFatalHandlers } from '../fatal';
 
 const RETRY_MS = 5000;
 // The gateway's own shutdown gives up after 5 s; this is the launcher's limit after that.
@@ -48,7 +49,10 @@ async function main(directory: string, logger: Logger) {
     const control = new ChildController(
         () =>
             spawn(process.execPath, [path.join(__dirname, '../index.js')], {
-                stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+                // stdout repeats gateway.log. stderr carries what the gateway says when it
+                // cannot log (start-up failures, fatal errors): ChildController puts it in
+                // launcher.log.
+                stdio: ['ignore', 'inherit', 'pipe', 'ipc'],
                 windowsHide: true,
                 env: {
                     ...process.env,
@@ -130,6 +134,7 @@ function certificateLifecycle(
 // folder, so two processes never rotate one file.
 const directory = setupDirectory();
 const logger = createLogger({ directory: path.join(directory, 'logs'), fileName: 'launcher.log' });
+installFatalHandlers(logger, 'Gateway setup');
 main(directory, logger).catch(error => {
     const message = explain(error);
     logger.error(message);

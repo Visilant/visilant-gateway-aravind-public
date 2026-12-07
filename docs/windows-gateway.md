@@ -196,11 +196,12 @@ Setup checks observe the first installation period; after completion, use the da
 for operational queue investigation. Completion records operator attestations and
 observed tests, not clinical/model validation or a blanket acceptance certificate.
 
-The launcher owns one gateway child and retries a failed child after five seconds.
-A child exits if its launcher disappears; gateway startup retains the existing queue
-recovery behavior. Task Scheduler restarts the launcher after failure. Port 8081 also
-prevents a second launcher from starting another gateway. Do not separately run
-`npm start` against the same installed state.
+The launcher owns one gateway child and starts it again after it stops: five seconds after
+the first failure, then twice as long after each quick failure in a row, up to a minute, and
+five seconds again after a run of a minute or more. A child exits if its launcher disappears;
+gateway startup retains the existing queue recovery behavior. Task Scheduler restarts the
+launcher after failure. Port 8081 also prevents a second launcher from starting another
+gateway. Do not separately run `npm start` against the same installed state.
 
 ## Worklist debugging and cleanup
 
@@ -261,25 +262,59 @@ the gateway's is in the way, it stops, says that nothing was changed, and names 
 
 ## Logs and troubleshooting
 
+### Collect support files
+
+When something goes wrong, open **Collect support files** on the desktop and select **Yes**
+when Windows asks for permission (an administrator's password may be needed). After up to a
+minute the window says where it saved `Visilant-support-<yyyyMMdd-HHmm>.zip` (on the Desktop
+of the person who opened it) and opens the folder. Email that file to Visilant support with
+what happened and the local time. It works while the gateway is stopped.
+
+The zip holds:
+
+- the whole `logs` folder (`*.log` and `*.txt` files only);
+- the newest installer log (`Setup Log <date>.txt`) from the opening person's `%TEMP%`, the
+  administrator's `%TEMP%` and `C:\Windows\Temp`, in `setup-logs\`;
+- `tls-install.json`, the record of the last certificate install;
+- `support-report.json`, the same report as **Download support report**, when Gateway Setup
+  answers on `127.0.0.1:8081`;
+- `summary.txt`: when and where it was collected, the installed release and build, the startup
+  task (whether it exists, its state, last run and last result), how many gateway processes
+  run, the free space on the data drive, and anything that could not be read, such as Gateway
+  Setup not answering.
+
+It never holds `config.json`, the HTTPS key or certificate file, the database, photographs or
+DICOM files. The shortcut is removed when the gateway is uninstalled.
+
+### The log files
+
 Both the launcher and the gateway write to the console and to a rotating file in
 `C:\ProgramData\Visilant\logs`:
 
 - `launcher.log` records setup startup, the cause of a launcher failure (error name and
-  code, or a configuration sentence), and each gateway exit with its exit code and signal.
-- `gateway.log` records the gateway's own events, including queue and DICOM failures.
+  code, or a configuration sentence), and each gateway exit with its exit code, signal and
+  what the gateway wrote to its error output just before (start-up failures, fatal errors; the
+  last 40 lines). When the gateway keeps stopping the same way, the repeats are logged as a
+  count ("the same failure 8 times since ...") at 2, 4, 8... times instead of in full.
+- `gateway.log` records the gateway's own events, including queue and DICOM failures and
+  the error that stopped it. A worklist or PACS that does not answer the connection check
+  is logged once when it stops answering, with the reason ("PACS unreachable since ...:"),
+  and once when it answers again ("PACS reachable again after ..."), however often the
+  apps check.
 - `install-<date>.log` records what the installer found, decided and did, one file per
   day. When the installer cannot finish, it shows the error and the path of this file.
-  The installer's own log is `Setup Log <date>.txt` in the installing user's `%TEMP%`.
+- `install-setup-<date>-<time>.txt` is the installer's own log, copied here at the end of
+  each installation. The original is `Setup Log <date>.txt` in the installing user's `%TEMP%`.
 - `firewall.log` is written only when a start repairs the firewall rule or cannot
   check it.
 
-The folder is readable by administrators only.
+The folder is readable by administrators only; **Collect support files** reads it for you.
 
 `launcher.log` and `gateway.log` rotate at 5 MB and five files of each are kept.
-`install-<date>.log` and `firewall.log` are small and are not rotated. The
-logs contain no patient data, credentials or DICOM command lines. Check these files
-first when the gateway restarts repeatedly, then send the relevant lines to IT or
-support. Do not delete the data folder to clear logs.
+`install-<date>.log` and `firewall.log` are small and are not rotated; the installer log copies
+are kept to the newest five. The logs contain no patient data, credentials or DICOM command lines; a path to a
+DICOM file is logged as its file name only, because its folder is named after the accession
+number. Do not delete the data folder to clear logs.
 
 ## Build the Windows installer
 

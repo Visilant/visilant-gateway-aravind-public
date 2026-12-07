@@ -30,13 +30,17 @@ export class LocalDiskStorage {
     @profile('storage.ensureDirectory')
     async ensureDirectory(objectKey: string): Promise<string> {
         const target = this.absolutePath(objectKey);
-        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.mkdir(path.dirname(target), { recursive: true }).catch((error: unknown) => {
+            throw storageError('could not create the folder for', objectKey, error);
+        });
         return target;
     }
 
     @profile('storage.remove')
     async remove(objectKey: string): Promise<void> {
-        await fs.rm(this.absolutePath(objectKey), { force: true });
+        await fs.rm(this.absolutePath(objectKey), { force: true }).catch((error: unknown) => {
+            throw storageError('could not remove', objectKey, error);
+        });
     }
 
     @profile('storage.exists')
@@ -48,4 +52,14 @@ export class LocalDiskStorage {
             return false;
         }
     }
+}
+
+// A capture's folder is named after its accession number, and Node's file-system errors name
+// the whole path. Name the file (the capture id) and the error code instead; keep the code.
+function storageError(what: string, objectKey: string, error: unknown): Error {
+    const code = (error as { code?: unknown })?.code;
+    const reason = typeof code === 'string' ? code : 'a file-system error';
+    return Object.assign(new Error(`storage ${what} ${path.basename(objectKey)}: ${reason}`), {
+        ...(typeof code === 'string' ? { code } : {}),
+    });
 }

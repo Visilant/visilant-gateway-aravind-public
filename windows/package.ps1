@@ -94,6 +94,9 @@ Copy-Item (Join-Path $PSScriptRoot 'install.ps1'),(Join-Path $PSScriptRoot 'run.
 # The installer's steps; gateway.iss installs them beside run.ps1. firewall-sync.ps1 is run by
 # Gateway Setup after it turns HTTPS on.
 Copy-Item (Join-Path $PSScriptRoot 'install-steps.ps1'),(Join-Path $PSScriptRoot 'install-decisions.ps1'),(Join-Path $PSScriptRoot 'release.ps1'),(Join-Path $PSScriptRoot 'firewall-sync.ps1'),(Join-Path $root 'LICENSE') $bundle
+# The "Collect support files" desktop shortcut's script, and the functions it shares with
+# install-steps.ps1.
+Copy-Item (Join-Path $PSScriptRoot 'collect-support.ps1'),(Join-Path $PSScriptRoot 'support-files.ps1') $bundle
 # The certificate tool: the gateway's certificate code in one file, with the root inside, run
 # by the installer with node.exe before any program file is installed.
 & $node (Join-Path $PSScriptRoot 'build-certificate-tool.cjs') (Join-Path $bundle 'certificate-tool.cjs')

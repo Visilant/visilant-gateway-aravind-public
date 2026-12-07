@@ -181,7 +181,10 @@ failed images.
 | Phone shows no patients, or too many | [troubleshooting.md](troubleshooting.md#the-phone-shows-no-patients-or-the-wrong-patients) |
 | Images do not reach the PACS | [troubleshooting.md](troubleshooting.md#c-echo-works-but-images-do-not-reach-the-pacs) |
 
-The logs are in `C:\ProgramData\Visilant\logs` (open them as administrator).
+To send the logs to Visilant support, open **Collect support files** on the desktop, select
+**Yes** at the Windows prompt, and email the zip it saves on the Desktop
+([what it holds](windows-gateway.md#collect-support-files)). The logs themselves are in
+`C:\ProgramData\Visilant\logs` (open them as administrator);
 [troubleshooting.md](troubleshooting.md) explains what to look for.
 
 **Never delete `C:\ProgramData\Visilant`** to start again. It holds the settings, the

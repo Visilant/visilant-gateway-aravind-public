@@ -5,11 +5,16 @@ Problems seen at sites, what causes them, and how to fix them. Commands are for
 
 ## Where to look first
 
+To send everything to Visilant support at once, open **Collect support files** on the desktop,
+select **Yes** at the Windows prompt, and email the `Visilant-support-<date>-<time>.zip` it saves
+on the Desktop. What it holds: [Collect support files](windows-gateway.md#collect-support-files).
+
 | What                             | Where                                                               |
 | -------------------------------- | ------------------------------------------------------------------- |
 | Gateway log                      | `C:\ProgramData\Visilant\logs\gateway.log`                          |
 | Launcher log (start-up, crashes) | `C:\ProgramData\Visilant\logs\launcher.log`                         |
 | Installer runs                   | `C:\ProgramData\Visilant\logs\install-<date>.log`                   |
+| Installer's own log              | `C:\ProgramData\Visilant\logs\install-setup-<date>-<time>.txt`      |
 | Config                           | `C:\ProgramData\Visilant\config.json`                               |
 | Installed program                | `C:\Program Files\Visilant\InSight-Gateway`                         |
 | Health check                     | `http://127.0.0.1:8080/health` in a browser on the gateway computer |
@@ -201,9 +206,9 @@ Read `launcher.log`. The usual causes:
   names the key. Unknown or misspelt keys are errors.
 - **Port 8081 in use.** Another setup window or launcher is running. Close it.
 - **Port 8080 in use, or another start-up failure of the gateway itself.** `launcher.log`
-  only repeats `Gateway stopped with exit code 1 … Retrying in five seconds` and does not
-  give the reason, because the gateway writes it to its own error output, which the
-  startup task does not keep. Check the port with `Get-NetTCPConnection -LocalPort 8080`.
+  shows `Gateway stopped with exit code 1 …` followed by `Gateway error output: Startup
+  failed: …` with the reason, and then only a count while it keeps failing the same way.
+  For a port in use, check it with `Get-NetTCPConnection -LocalPort 8080`.
 - **`telemetry.site_id`.** Telemetry is on (`telemetry.enabled: true`) and `site_id` is
   missing, empty or malformed. `launcher.log` shows
   `Gateway config is invalid: telemetry.site_id: ...` when the launcher starts; run from

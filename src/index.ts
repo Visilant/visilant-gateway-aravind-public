@@ -25,6 +25,12 @@ import { GatewayServer } from './presentation/server';
 import { CONFIG, DATABASE, LOGGER, RECORDER } from './tokens';
 import { WorklistSettingsService } from './application/services/WorklistSettingsService';
 import { onShutdownRequest, type ShutdownReason } from './shutdown';
+import { exitAfterLogging, installFatalHandlers } from './fatal';
+
+// First, so a start-up failure and an uncaught error reach gateway.log and, through stderr,
+// the launcher's launcher.log.
+const logger = createLogger();
+installFatalHandlers(logger, 'The gateway');
 
 // An installed launcher owns this child. Do not leave an orphan queue worker behind
 // if Task Scheduler restarts a crashed launcher. Startup recovery handles interruption.
@@ -35,7 +41,6 @@ if (process.send && process.env.GATEWAY_SETUP_TOKEN) process.once('disconnect', 
 async function bootstrap(): Promise<void> {
     if (process.env.GATEWAY_DIAGNOSTICS_DIR)
         await diagnostics.start(path.resolve(process.env.GATEWAY_DIAGNOSTICS_DIR));
-    const logger = createLogger();
     Container.set(LOGGER, logger);
     Container.set(RECORDER, diagnostics);
 
@@ -128,9 +133,4 @@ async function bootstrap(): Promise<void> {
     onShutdownRequest(shutdown);
 }
 
-bootstrap().catch((err: unknown) => {
-    // The logger may not exist yet (bad config is the common case), so this goes to
-    // stderr directly.
-    console.error(`Startup failed: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-});
+bootstrap().catch((err: unknown) => exitAfterLogging(logger, 'Startup failed', err));

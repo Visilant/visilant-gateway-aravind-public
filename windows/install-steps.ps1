@@ -13,10 +13,10 @@
 #                    names (config.json is not touched). On a refusal the gateway is started
 #                    again and nothing was changed.
 #   Configure        after the files are copied: remove stale files, protect the data
-#                    folder, commit a staged certificate (the tool switches config.json),
-#                    register the startup task, firewall rules and shortcut, start the
-#                    gateway and wait for it, then wait for the gateway to report whether the
-#                    new certificate is served.
+#                    folder, copy the installer's own log (-SetupLog) into logs\, commit a
+#                    staged certificate (the tool switches config.json), register the startup
+#                    task, firewall rules and shortcut, start the gateway and wait for it, then
+#                    wait for the gateway to report whether the new certificate is served.
 #   Resume           the installation was cancelled after Prepare stopped the gateway: start
 #                    it again with whatever files are in place, and say so.
 #   Uninstall        stop the gateway, remove the task, firewall rules and shortcut. Data is
@@ -49,7 +49,10 @@ param(
     [string]$CertificateFile = '',
     [string]$CertificateSha256 = '',
     # Configure: a certificate was staged and is committed now.
-    [switch]$CommitCertificate
+    [switch]$CommitCertificate,
+    # Configure: the installer's own log (Setup Log <date>.txt in %TEMP%), copied into logs\
+    # so it outlasts temporary-file cleanup.
+    [string]$SetupLog = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -60,6 +63,7 @@ $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machi
 . (Join-Path $PSScriptRoot 'release.ps1')
 . (Join-Path $PSScriptRoot 'install-decisions.ps1')
 . (Join-Path $PSScriptRoot 'firewall.ps1')
+. (Join-Path $PSScriptRoot 'support-files.ps1')
 
 $Target = Join-Path $env:ProgramFiles 'Visilant\InSight-Gateway'
 $Data = Join-Path $env:ProgramData 'Visilant'
@@ -415,6 +419,11 @@ function Invoke-Configure {
         Write-Status 'Protecting the data folder...'
         Protect-Folder $Data
         Protect-Folder $LogRoot
+        if ($SetupLog) {
+            # Only a log: a copy that fails must not fail the installation.
+            try { Write-Log ('Copied the installer log to ' + (Save-SetupLog -SetupLog $SetupLog -LogFolder $LogRoot) + '.') }
+            catch { Write-Log ('The installer log could not be copied to the logs folder: ' + $_.Exception.Message) }
+        }
         if ($CommitCertificate) {
             Write-Status 'Installing the certificate...'
             $commit = Invoke-CertificateTool $InstalledNode $InstalledTool @('commit', '--data', $Data)

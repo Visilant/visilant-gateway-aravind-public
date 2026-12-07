@@ -101,6 +101,13 @@ Source: "{#Stage}\verify-runtime.cjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\manifest.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\visilant.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\support-files.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\collect-support.ps1"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+; Collects the logs and the state of this computer into a zip on the Desktop of whoever opens
+; it, to email to Visilant support. Removed on uninstall.
+Name: "{commondesktop}\Collect support files"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\collect-support.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\visilant.ico"; Comment: "Collect the gateway logs into a zip on the Desktop, to email to Visilant support"
 
 [Registry]
 ; The release record. Written with the files, before the gateway starts, so a newer database
@@ -347,6 +354,7 @@ begin
   ExtractTemporaryFile('install-decisions.ps1');
   ExtractTemporaryFile('release.ps1');
   ExtractTemporaryFile('firewall.ps1');
+  ExtractTemporaryFile('support-files.ps1');
   ExtractTemporaryFile('node.exe');
   ExtractTemporaryFile('certificate-tool.cjs');
   Log('Unpacked node.exe and the certificate tool in ' + IntToStr(GetTickCount - Started) + ' ms');
@@ -888,8 +896,9 @@ begin
     WizardForm.ProgressGauge.Style := npbstMarquee;
     StatusTarget := 2;
     ShowStatus('Setting up the gateway...');
-    Extra := '';
-    if CertChoice = 'install' then Extra := '-CommitCertificate';
+    { The installer's own log, copied into the logs folder so it outlasts %TEMP% cleanup. }
+    Extra := '-SetupLog "' + ExpandConstant('{log}') + '"';
+    if CertChoice = 'install' then Extra := Extra + ' -CommitCertificate';
     try
       Configured := RunStep(ExpandConstant('{app}'), 'Configure', Extra, Lines) = 0;
     finally

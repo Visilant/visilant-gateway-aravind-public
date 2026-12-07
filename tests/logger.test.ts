@@ -64,3 +64,17 @@ test('startup failures describe the cause without dumping paths or argv', () => 
     ).toBe('TypeError');
     expect(safeErrorDetail('plain string')).toBe('unexpected error');
 });
+
+test('a DICOM file path in any log line keeps only its file name, never the accession folder', async () => {
+    const logger = createLogger({ directory: path.join(directory, 'logs'), fileName: 'x.log' });
+    logger.error(
+        "capture 1 was stored but its local file could not be removed: EPERM: operation not permitted, unlink 'C:\\data\\ACC-4711\\0b6f.dcm'",
+    );
+    const text = await eventually(
+        () => fs.readFile(path.join(directory, 'logs', 'x.log'), 'utf8'),
+        /0b6f\.dcm/,
+    );
+    expect(text).not.toMatch(/ACC-4711/);
+    expect(text).toMatch(/unlink '0b6f\.dcm'/);
+    logger.close();
+});

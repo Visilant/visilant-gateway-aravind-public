@@ -8,7 +8,8 @@ import type { GatewayConfig } from '../../config';
 import { CaptureRepository } from '../../infrastructure/database/repositories';
 import type { CaptureStatus } from '../../infrastructure/database';
 import { DicomClient } from '../../infrastructure/dicom';
-import { CONFIG, DATABASE } from '../../tokens';
+import type { Logger } from '../../infrastructure/logger';
+import { CONFIG, DATABASE, LOGGER } from '../../tokens';
 
 export interface NodeHealth {
     reachable: boolean;
@@ -25,16 +26,22 @@ export interface HealthReport {
     dicom: { mwl: NodeHealth; store: NodeHealth };
 }
 
+const NODE_NAMES = { mwl: 'Worklist', store: 'PACS' } as const;
+
 // "Is this box working?" answered in one call, for an operator with no other tooling.
 // Every probe is independently fallible and none of them throw — a health endpoint
 // that 500s when the PACS is down tells you nothing you could not already guess.
 @Service()
 export class HealthService {
+    // Since when each node has failed its echo; absent while it answers.
+    private readonly unreachableSince = new Map<'mwl' | 'store', number>();
+
     constructor(
         @Inject(CONFIG) private readonly config: GatewayConfig,
         @Inject(DATABASE) private readonly database: DataSource,
         private readonly captureRepository: CaptureRepository,
         private readonly dicomClient: DicomClient,
+        @Inject(LOGGER) private readonly logger: Logger,
     ) {}
 
     @profile('health.report')
@@ -109,10 +116,34 @@ export class HealthService {
 
     private async checkNode(which: 'mwl' | 'store'): Promise<NodeHealth> {
         try {
-            await this.dicomClient.echo(this.config[which]);
+            await this.dicomClient.echo(this.config[which], { log: false });
+            this.recordReachable(which);
             return { reachable: true };
         } catch (err) {
-            return { reachable: false, detail: (err as Error).message };
+            const detail = (err as Error).message;
+            this.recordUnreachable(which, detail);
+            return { reachable: false, detail };
         }
+    }
+
+    // The apps poll /health every 5 to 15 seconds. A node that is down for hours gets one line
+    // when it goes away, with the first failure's reason, and one when it answers again.
+    private recordUnreachable(which: 'mwl' | 'store', detail: string): void {
+        if (this.unreachableSince.has(which)) return;
+        const since = Date.now();
+        this.unreachableSince.set(which, since);
+        this.logger.warn(
+            `${NODE_NAMES[which]} unreachable since ${new Date(since).toISOString()}: ${detail}`,
+        );
+    }
+
+    private recordReachable(which: 'mwl' | 'store'): void {
+        const since = this.unreachableSince.get(which);
+        if (since === undefined) return;
+        this.unreachableSince.delete(which);
+        const seconds = Math.round((Date.now() - since) / 1000);
+        this.logger.info(
+            `${NODE_NAMES[which]} reachable again after ${seconds} s (unreachable since ${new Date(since).toISOString()}).`,
+        );
     }
 }

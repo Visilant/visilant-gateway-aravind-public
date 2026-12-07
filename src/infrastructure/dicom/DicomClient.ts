@@ -6,7 +6,7 @@ import { Inject, Service } from 'typedi';
 import { promisify } from 'util';
 import type { DicomNodeConfig } from '../../config';
 import { LOGGER } from '../../tokens';
-import type { Logger } from '../logger';
+import { redactFilePaths, type Logger } from '../logger';
 import { BIN, ECHO_TIMEOUT_MS, MAX_OUTPUT_BYTES } from './dicom.constants';
 
 const execFileAsync = promisify(execFile);
@@ -26,13 +26,16 @@ export class DicomClient {
     }
 
     // C-ECHO, the DICOM "ping". Throws if the node is unreachable or rejects the
-    // association.
-    async echo(node: DicomNodeConfig): Promise<void> {
+    // association. `log: false` leaves logging the failure to the caller: the health check
+    // runs every few seconds and logs only when a node goes away or comes back.
+    async echo(node: DicomNodeConfig, options: { log?: boolean } = {}): Promise<void> {
         await this.run(
             BIN.echoscu,
             [node.host, String(node.port), '-aec', node.called_ae, '-aet', node.calling_ae],
             'C-ECHO',
             ECHO_TIMEOUT_MS,
+            MAX_OUTPUT_BYTES,
+            options.log ?? true,
         );
     }
 
@@ -47,6 +50,7 @@ export class DicomClient {
         step: string,
         timeoutMs: number,
         maxBuffer = MAX_OUTPUT_BYTES,
+        log = true,
     ): Promise<string> {
         try {
             const { stdout } = await diagnosticSpan(
@@ -60,7 +64,7 @@ export class DicomClient {
             return stdout;
         } catch (err: unknown) {
             const detail = describeFailure(err, bin, timeoutMs);
-            this.logger.error(`DICOM ${step} failed: ${detail}`);
+            if (log) this.logger.error(`DICOM ${step} failed: ${detail}`);
             const failure = err as { code?: unknown; killed?: boolean; signal?: string };
             const Failure =
                 failure.code === 'ENOENT'
@@ -94,7 +98,7 @@ export function describeFailure(err: unknown, bin: string, timeoutMs: number): s
         return `timed out after ${Math.round(timeoutMs / 1000)}s. The host is unreachable, or the association was never accepted.`;
     }
 
-    const stderr = (e.stderr || '').toString().trim();
+    const stderr = redactFilePaths((e.stderr || '').toString().trim());
     if (stderr) return stderr;
 
     return e.code === null || e.code === undefined

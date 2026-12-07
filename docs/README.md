@@ -37,6 +37,7 @@ You don't need to read everything at once. Read in this order as you get to know
 | Read | When |
 |---|---|
 | [windows-gateway.md](windows-gateway.md) | Details of the installer: the startup task, the firewall rule, resuming setup, logs, the support report. It is also the README inside the bundle ZIP |
+| [aravind-setup.md](aravind-setup.md) | Aravind: move from the ZIP to the installer, switch the phones to the Play app and HTTPS, or set up a new gateway computer |
 | [aravind-deployment.md](aravind-deployment.md) | How the Aravind installation is configured, and what is still open before go-live |
 
 ## Six things every developer must know
