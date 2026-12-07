@@ -16,6 +16,12 @@ export class CaptureFileMissingError extends Error {
         super('file no longer on disk');
     }
 }
+// A screening report row is a PDF document: it has no JPEG to preview and no image tags.
+export class ReportPreviewUnsupportedError extends Error {
+    constructor() {
+        super('this row is a screening report; its PDF is at /screenings/:id/report/pdf');
+    }
+}
 @Service()
 export class DicomPreviewService {
     constructor(
@@ -31,17 +37,24 @@ export class DicomPreviewService {
     }
     async preview(id: string): Promise<Buffer> {
         try {
-            return await this.inspector.extractJpeg((await this.locate(id)).absolutePath);
+            return await this.inspector.extractJpeg((await this.locateImage(id)).absolutePath);
         } catch (err) {
             throw this.readError(err);
         }
     }
     async tags(id: string): Promise<CaptureTagsDto> {
         try {
-            return await this.inspector.readTags((await this.locate(id)).absolutePath);
+            return await this.inspector.readTags((await this.locateImage(id)).absolutePath);
         } catch (err) {
             throw this.readError(err);
         }
+    }
+    private async locateImage(
+        id: string,
+    ): Promise<{ capture: CaptureEntity; absolutePath: string }> {
+        const located = await this.locate(id);
+        if (located.capture.kind === 'REPORT') throw new ReportPreviewUnsupportedError();
+        return located;
     }
     private readError(err: unknown): unknown {
         // Retention can remove a file after locate's presence check.

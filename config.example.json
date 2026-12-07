@@ -25,5 +25,8 @@
   "screening_expiry_days": 7,
   "telemetry": {
     "enabled": false
+  },
+  "report": {
+    "send_to_pacs": true
   }
 }

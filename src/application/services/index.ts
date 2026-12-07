@@ -15,6 +15,8 @@ export { SystemService } from './SystemService';
 export { TlsService } from './TlsService';
 
 export { ScreeningExpiry } from './ScreeningExpiry';
+export { ReportService } from './ReportService';
+export { ReportWorker } from './ReportWorker';
 export {
     TelemetryCursorNotFoundError,
     TelemetryEventTooLargeError,

@@ -6,7 +6,7 @@ import { Inject, Service } from 'typedi';
 import type { DataSource } from 'typeorm';
 import type { GatewayConfig } from '../../config';
 import { CaptureRepository } from '../../infrastructure/database/repositories';
-import type { CaptureStatus } from '../../infrastructure/database';
+import type { QueueStatus } from '../../infrastructure/database';
 import { DicomClient } from '../../infrastructure/dicom';
 import type { Logger } from '../../infrastructure/logger';
 import { CONFIG, DATABASE, LOGGER } from '../../tokens';
@@ -21,7 +21,7 @@ export interface HealthReport {
     centre_code: string;
     detail?: string;
     database: { reachable: boolean; detail?: string };
-    queue: Record<CaptureStatus, number> | null;
+    queue: Record<QueueStatus, number> | null;
     storage: { path: string; free_bytes: number | null; detail?: string };
     dicom: { mwl: NodeHealth; store: NodeHealth };
 }
@@ -94,7 +94,7 @@ export class HealthService {
         }
     }
 
-    private async checkQueue(): Promise<Record<CaptureStatus, number> | null> {
+    private async checkQueue(): Promise<Record<QueueStatus, number> | null> {
         try {
             return await this.captureRepository.countByStatus();
         } catch {

@@ -7,7 +7,19 @@ export enum CaptureStatus {
     SENDING = 'SENDING',
     SENT = 'SENT',
     FAILED = 'FAILED',
+    // A screening report taken out of the queue unsent, because report.send_to_pacs was
+    // turned off. Never sent and never retried. The row stays, like every capture row.
+    WITHDRAWN = 'WITHDRAWN',
 }
+
+// The states of a row in the send queue. A WITHDRAWN report has left the queue.
+export type QueueStatus = Exclude<CaptureStatus, CaptureStatus.WITHDRAWN>;
+
+// IMAGE is a photograph from the phone. REPORT is the screening report the gateway
+// rendered itself (an Encapsulated PDF object); it is queued and sent like an image, has
+// no screening_id, and is linked from its screening_report row.
+export const CAPTURE_KINDS = ['IMAGE', 'REPORT'] as const;
+export type CaptureKind = (typeof CAPTURE_KINDS)[number];
 
 // Everything captured on this box, and whether it reached the archive.
 //
@@ -52,6 +64,9 @@ export class CaptureEntity {
 
     @Column({ type: 'text' })
     status!: CaptureStatus;
+
+    @Column({ type: 'text', default: 'IMAGE' })
+    kind!: CaptureKind;
 
     // From the worklist. Minting our own would land images in a different study from
     // the ordered one, which defeats worklist integration entirely.

@@ -9,6 +9,9 @@ Code: `src/application/services/CaptureService.ts` (what goes in),
 `src/application/services/SyncWorker.ts` and
 `src/infrastructure/dicom/DicomStoreClient.ts` (how it is sent).
 
+The gateway also makes one object that is not a photograph: the
+[screening report](#screening-report-encapsulated-pdf), a PDF it renders itself.
+
 ## From JPEG to DICOM
 
 The phone uploads a JPEG (at most 32 MB) as `POST /captures`, with the worklist row, the
@@ -100,6 +103,8 @@ seed always gives the same UID.
 | Study Instance UID | The worklist's own UID. Only if the worklist has none: derived from `study:<accession>` |
 | Series Instance UID | Derived from `series:<study UID>:<eye>:<light>` (`NONE` when no light is given) |
 | SOP Instance UID | Derived from `instance:<Idempotency-Key>` (the phone's capture ID). If the phone sends no `Idempotency-Key`, from the gateway's own capture ID, so a repeated upload is then a new image |
+| Report Series Instance UID | Derived from `series:<study UID>:REPORT` |
+| Report SOP Instance UID | Derived from `report:<screening ID>`: one report object per screening, the same on every build |
 
 Derived UIDs make delivery **idempotent**: a re-sent photograph has the same SOP Instance
 UID, so the PACS sees a repeat, not a new image.
@@ -113,6 +118,8 @@ light" together.
 |---|---|---|---|---|
 | Right eye | 1 | 2 | 3 | 4 |
 | Left eye | 5 | 6 | 7 | 8 |
+
+Series 9 is the screening report.
 
 ## AI result (private tag)
 
@@ -129,6 +136,58 @@ When the result is valid, the gateway writes it as a private element:
 | (0011,1001) | UT | The result as JSON |
 
 Some PACS remove private tags. Check with the site's PACS whether they keep them.
+
+## Screening report (Encapsulated PDF)
+
+When a phone sends a screening report result, the gateway renders it as a one-page PDF
+and files it in the study of the photographs. What the phone sends, when the PDF is
+built and what can go wrong are in [report.md](report.md). This section is about the
+DICOM object.
+
+| Item | Value |
+|---|---|
+| SOP Class | Encapsulated PDF Storage, `1.2.840.10008.5.1.4.1.1.104.1` |
+| Modality (0008,0060) | `DOC` |
+| Transfer syntax | Explicit VR Little Endian, `1.2.840.10008.1.2.1` |
+| Series Description (0008,103E) | `AI SCREENING REPORT - <LEVEL>`, for example `AI SCREENING REPORT - PROMPT`. Plain `AI SCREENING REPORT` for a level the gateway does not know |
+| Series Number (0020,0011) | `9` |
+| Instance Number (0020,0013) | Position within the report series of the study, normally `1` |
+| Document Title (0042,0010) | `Visilant screening report - <Level>`: Urgent, Prompt, Non-urgent, Clinical correlation or Routine |
+| MIME Type (0042,0012) | `application/pdf` |
+| Burned In Annotation (0028,0301) | `YES`: the page shows the patient's name and ID |
+| Conversion Type (0008,0064) | `WSD` (workstation), set by the tool |
+| Manufacturer (0008,0070) | `Visilant` |
+| Concept Name Code Sequence (0040,A043) | Empty |
+
+The patient and study keys are **read back from the right eye's white-light photograph**
+and written unchanged, so the PACS files the report with the images: Patient's Name, ID,
+Birth Date and Sex, Study Instance UID, Accession Number, Study ID, Study Date and Time,
+Referring Physician's Name and Study Description. A value the photograph does not have
+is left empty. The series and SOP Instance UIDs are derived (see [UIDs](#uids)).
+
+`DicomBuilder.buildEncapsulatedPdf` runs
+`dcmencap --title "Visilant screening report - Prompt" -k <key>=<value> ... report.pdf report.dcm`.
+An older DCMTK has no `dcmencap`; the builder then runs `pdf2dcm` with the same
+arguments and keeps using it. The Windows bundle must contain one of the two
+(`windows/package.ps1` checks).
+
+The object goes into the same queue as the photographs, as a row with `kind` `REPORT`,
+and is sent, retried, parked as `FAILED` and removed by `retention` in the same way.
+`storescu -xy` also offers the uncompressed transfer syntaxes, so no other send option
+is needed. The row has no `screening_id`: the report is not one of the screening's
+declared captures and does not take part in `COMPLETED`.
+
+Some PACS do not accept Encapsulated PDF Storage. The association then fails for this
+object only, the row ends as `FAILED` and `/health` reports it. Set
+`report.send_to_pacs` to `false` on such a site: the PDF is then rendered and kept under
+`storage_root`, and nothing is wrapped or sent. Reports already queued or `FAILED` are
+taken out of the queue at the next start (their rows stay, as `WITHDRAWN`), and their PDFs
+are kept.
+
+The gateway writes no Specific Character Set (0008,0005), in the photographs or in the
+report. Text values are the UTF-8 the phone sent. To read a photograph back, the gateway
+marks its own temporary copy as UTF-8 (`ISO_IR 192`) when the file names no character
+set, because `dcm2json` refuses such a file once a name has a letter outside ASCII.
 
 ## Delivery to the PACS
 
@@ -162,7 +221,16 @@ When the gateway starts, rows left in `SENDING` (for example after a power cut) 
 | `KEEP` (default) | Keep the newest `retention_keep_count` (default 10) sent files, delete older sent files |
 | `DELETE_ON_SENT` | Delete the file as soon as the PACS confirms it |
 
-Rows are never deleted. They are the record of what was sent.
+Rows are never deleted. They are the record of what was sent. The one row that can go is
+a screening report's row that never reached the PACS, when `report.send_to_pacs` is
+turned off ([report.md](report.md#when-things-go-wrong)).
+
+A screening report's PDF is removed together with its DICOM file.
+
+One exception, under both settings: while a screening report is waiting to be built, the
+two white-light photographs it prints are not removed after delivery. `retention` applies
+to them again as soon as the report is built, rejected, failed or cancelled
+([report.md](report.md#files-and-patient-data)).
 
 ## Changing the DICOM output
 
@@ -194,7 +262,8 @@ before you restart the gateway.
 
 ## Never log patient data
 
-The `img2dcm -k` arguments contain the patient's name and ID, and Node's `execFile` puts
-the whole argument list into its error message. The gateway therefore logs only the
+The `img2dcm -k` arguments (and the `dcmencap -k` arguments of a screening report)
+contain the patient's name and ID, and Node's `execFile` puts the whole argument list
+into its error message. The gateway therefore logs only the
 tool's stderr and exit code, never the error message itself. Keep to this when you add a
 tool call (`DicomClient.run` already does it).

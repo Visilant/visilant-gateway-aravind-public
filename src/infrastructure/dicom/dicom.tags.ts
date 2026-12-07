@@ -1,6 +1,11 @@
 // DICOM tags as the 8-hex-digit keys used by DICOM JSON (the dcm2json output format).
 export const Tag = {
+    SpecificCharacterSet: '00080005',
     AccessionNumber: '00080050',
+    StudyDate: '00080020',
+    StudyTime: '00080030',
+    StudyDescription: '00081030',
+    StudyID: '00200010',
     ReferringPhysicianName: '00080090',
     Modality: '00080060',
     PatientName: '00100010',

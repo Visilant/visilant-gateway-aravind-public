@@ -1,5 +1,7 @@
-// Screening routes (register, list, status, release). A screening is the gateway-side lock on one
-// worklist order. Logic lives in ScreeningService.
+// Screening routes (register, list, status, release, and the screening report). A screening is the
+// gateway-side lock on one worklist order. Logic lives in ScreeningService and ReportService.
+import { createReadStream } from 'fs';
+import type { Response } from 'express';
 import {
     Authorized,
     BadRequestError,
@@ -11,14 +13,23 @@ import {
     NotFoundError,
     Param,
     Post,
+    Put,
     QueryParams,
+    Res,
 } from 'routing-controllers';
 import { Service } from 'typedi';
+import { ScreeningReportDto } from '../../application/dto/report.dto';
 import {
     RegisterScreeningDto,
     ReleaseScreeningDto,
     ScreeningListQueryDto,
 } from '../../application/dto/screening.dto';
+import {
+    ReportConflictError,
+    ReportPdfUnavailableError,
+    ReportScreeningNotFoundError,
+    ReportService,
+} from '../../application/services/ReportService';
 import { UserEntity } from '../../infrastructure/database';
 import {
     CaptureScreeningMismatchError,
@@ -29,8 +40,14 @@ import {
 
 // Maps screening domain errors to HTTP. Shared with the capture upload route.
 export function mapScreeningError(err: unknown): unknown {
-    if (err instanceof ScreeningConflictError) return new HttpError(409, err.message);
-    if (err instanceof ScreeningNotFoundError) return new NotFoundError(err.message);
+    if (err instanceof ScreeningConflictError || err instanceof ReportConflictError)
+        return new HttpError(409, err.message);
+    if (
+        err instanceof ScreeningNotFoundError ||
+        err instanceof ReportScreeningNotFoundError ||
+        err instanceof ReportPdfUnavailableError
+    )
+        return new NotFoundError(err.message);
     if (err instanceof CaptureScreeningMismatchError) return new BadRequestError(err.message);
     return err;
 }
@@ -39,7 +56,10 @@ export function mapScreeningError(err: unknown): unknown {
 @Authorized()
 @Service()
 export class ScreeningController {
-    constructor(private readonly service: ScreeningService) {}
+    constructor(
+        private readonly service: ScreeningService,
+        private readonly reports: ReportService,
+    ) {}
 
     @Get('/capabilities')
     capabilities() {
@@ -80,6 +100,51 @@ export class ScreeningController {
     ) {
         try {
             return await this.service.release(id, user.id, input.reason);
+        } catch (err) {
+            throw mapScreeningError(err);
+        }
+    }
+
+    // The screening report result the phone showed the operator. The gateway renders the
+    // PDF from it; see docs/report.md. Answers with the report's status.
+    @Put('/:id/report')
+    async submitReport(
+        @Param('id') id: string,
+        @Body() input: ScreeningReportDto,
+        @CurrentUser() user: UserEntity,
+    ) {
+        try {
+            return await this.reports.submit(id, input, user.id);
+        } catch (err) {
+            throw mapScreeningError(err);
+        }
+    }
+
+    // The rendered PDF, for the operator page. It shows the patient: never cached.
+    @Get('/:id/report/pdf')
+    async reportPdf(@Param('id') id: string, @Res() res: Response) {
+        try {
+            const stream = createReadStream(await this.reports.pdfPath(id));
+            // Headers go out only once the file is open: retention can remove it between
+            // the service's check and here, and that must be a 404, not an empty 200.
+            await new Promise<void>((resolve, reject) => {
+                stream.once('open', () => resolve());
+                stream.once('error', () =>
+                    reject(new NotFoundError('The report file is no longer on disk.')),
+                );
+            });
+            stream.on('error', () => res.destroy());
+            res.on('close', () => stream.destroy());
+            res.set({
+                'Content-Type': 'application/pdf',
+                'Content-Disposition': 'inline; filename="screening-report.pdf"',
+                'Cache-Control': 'no-store',
+            });
+            // Sent now, as the DICOM download does: the server's fallback for an
+            // unanswered request would otherwise turn this into a 404.
+            res.flushHeaders();
+            stream.pipe(res);
+            return res;
         } catch (err) {
             throw mapScreeningError(err);
         }

@@ -5,6 +5,7 @@ import path from 'path';
 import { BIN } from '../src/infrastructure/dicom/dicom.constants';
 import {
     buildKeyArgs,
+    buildReportKeyArgs,
     DicomBuilder,
     InvalidImageError,
 } from '../src/infrastructure/dicom/DicomBuilder';
@@ -139,5 +140,196 @@ describe('DicomBuilder orientation', () => {
         await expect(
             binariesFor(6, new Error('DICOM JPEG normalise failed: improper image header')),
         ).rejects.toBeInstanceOf(InvalidImageError);
+    });
+});
+
+describe('buildReportKeyArgs', () => {
+    const {
+        laterality: _l,
+        pupilDilated: _p,
+        illumination: _i,
+        lightPathFilter: _f,
+        ...study
+    } = TAGS;
+    const pairs = (extra: { level?: string } = {}): Record<string, string> => {
+        const args = buildReportKeyArgs({
+            ...study,
+            ...extra,
+            patientBirthDate: '19610315',
+            patientSex: 'F',
+            studyId: 'ACC001',
+            studyDate: '20261201',
+            studyTime: '093000',
+            referringPhysician: 'SAMPLE^DOCTOR',
+            studyDescription: 'Anterior segment imaging',
+            seriesDescription: 'ignored',
+            seriesNumber: 1,
+        });
+        const out: Record<string, string> = {};
+        for (let i = 0; i < args.length; i += 2) {
+            expect(args[i]).toBe('-k');
+            const [key, ...rest] = args[i + 1].split('=');
+            out[key] = rest.join('=');
+        }
+        return out;
+    };
+
+    it('writes a DOC series with the fixed report attributes', () => {
+        const k = pairs();
+        expect(k.Modality).toBe('DOC');
+        expect(k.SeriesDescription).toBe('AI SCREENING REPORT');
+        expect(k.SeriesNumber).toBe('9');
+        expect(k.BurnedInAnnotation).toBe('YES');
+        expect(k.Manufacturer).toBe('Visilant');
+    });
+
+    it('puts the referral level in the series description', () => {
+        expect(pairs({ level: 'prompt' }).SeriesDescription).toBe('AI SCREENING REPORT - PROMPT');
+    });
+
+    it('keeps the plain labels for a level it does not know', () => {
+        expect(pairs({ level: 'something_new' }).SeriesDescription).toBe('AI SCREENING REPORT');
+    });
+
+    it('carries the same patient and study keys as an image', () => {
+        expect(pairs()).toMatchObject({
+            PatientName: 'DEVI^MEENAKSHI',
+            PatientID: 'MRN100991',
+            PatientBirthDate: '19610315',
+            PatientSex: 'F',
+            StudyInstanceUID: '1.2.3',
+            SeriesInstanceUID: '1.2.3.4',
+            SOPInstanceUID: '1.2.3.4.5',
+            AccessionNumber: 'ACC001',
+            StudyID: 'ACC001',
+            StudyDate: '20261201',
+            StudyTime: '093000',
+            ReferringPhysicianName: 'SAMPLE^DOCTOR',
+            StudyDescription: 'Anterior segment imaging',
+            InstanceNumber: '2',
+        });
+    });
+
+    it('carries no image-only attributes', () => {
+        const k = pairs();
+        for (const key of ['ImageLaterality', 'PatientOrientation', 'PupilDilated'])
+            expect(key in k).toBe(false);
+        expect(Object.keys(k).some(key => key.includes('CodeSequence'))).toBe(false);
+    });
+
+    it('omits unset values instead of inventing them', () => {
+        const args = buildReportKeyArgs({
+            studyInstanceUid: '1.2.3',
+            seriesInstanceUid: '1.2.3.4',
+            sopInstanceUid: '1.2.3.4.5',
+            seriesNumber: 9,
+            instanceNumber: 1,
+        });
+        expect(
+            args.some(arg =>
+                /^(PatientName|PatientBirthDate|AccessionNumber|StudyDate)=/.test(arg),
+            ),
+        ).toBe(false);
+    });
+});
+
+describe('DicomBuilder.buildEncapsulatedPdf', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'builder-pdf-test-'));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const {
+        laterality: _l,
+        pupilDilated: _p,
+        illumination: _i,
+        lightPathFilter: _f,
+        ...study
+    } = TAGS;
+    let serial = 0;
+
+    function setup(content: string, failFor: string[] = []) {
+        const pdf = path.join(dir, `report-${++serial}.pdf`);
+        writeFileSync(pdf, content);
+        const logger = {
+            info: jest.fn(),
+            warn: jest.fn(),
+            error: jest.fn(),
+            debug: jest.fn(),
+        } as unknown as Logger;
+        const builder = new DicomBuilder(logger);
+        const calls: string[][] = [];
+        jest.spyOn(
+            builder as unknown as { run: (bin: string, args: string[]) => Promise<string> },
+            'run',
+        ).mockImplementation(async (bin: string, args: string[]) => {
+            calls.push([bin, ...args]);
+            if (failFor.includes(bin)) throw new ToolMissingError('not found');
+            return '';
+        });
+        return { pdf, builder, calls, logger };
+    }
+
+    it('rejects a file that is not a PDF before running any tool', async () => {
+        const { pdf, builder, calls } = setup('<html>not a pdf</html>');
+        await expect(
+            builder.buildEncapsulatedPdf(pdf, study, path.join(dir, 'o.dcm')),
+        ).rejects.toBeInstanceOf(InvalidImageError);
+        expect(calls).toEqual([]);
+    });
+
+    it('puts the referral level in the document title', async () => {
+        const { pdf, builder, calls } = setup('%PDF-1.4\n');
+        const out = path.join(dir, 'o.dcm');
+        await builder.buildEncapsulatedPdf(pdf, { ...study, level: 'non_urgent' }, out);
+        expect(calls[0].slice(1, 3)).toEqual(['--title', 'Visilant screening report - Non-urgent']);
+        expect(calls[0]).toContain('SeriesDescription=AI SCREENING REPORT - NON-URGENT');
+    });
+
+    it('runs dcmencap with the document title and the report keys', async () => {
+        const { pdf, builder, calls } = setup('%PDF-1.4\n');
+        const out = path.join(dir, 'o.dcm');
+        await builder.buildEncapsulatedPdf(pdf, study, out);
+        expect(calls).toHaveLength(1);
+        expect(calls[0].slice(0, 3)).toEqual([
+            BIN.dcmencap,
+            '--title',
+            'Visilant screening report',
+        ]);
+        expect(calls[0].slice(-2)).toEqual([pdf, out]);
+        expect(calls[0]).toEqual(
+            expect.arrayContaining([
+                'Modality=DOC',
+                'SeriesDescription=AI SCREENING REPORT',
+                'BurnedInAnnotation=YES',
+                'PatientID=MRN100991',
+                'StudyInstanceUID=1.2.3',
+            ]),
+        );
+    });
+
+    it('falls back to pdf2dcm when dcmencap is missing, and remembers it', async () => {
+        const { pdf, builder, calls, logger } = setup('%PDF-1.4\n', [BIN.dcmencap]);
+        await builder.buildEncapsulatedPdf(pdf, study, path.join(dir, 'o.dcm'));
+        await builder.buildEncapsulatedPdf(pdf, study, path.join(dir, 'o2.dcm'));
+        expect(calls.map(call => call[0])).toEqual([BIN.dcmencap, BIN.pdf2dcm, BIN.pdf2dcm]);
+        expect(calls[1].slice(1)).toEqual(calls[0].slice(1));
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a gateway fault when neither tool is installed', async () => {
+        const { pdf, builder } = setup('%PDF-1.4\n', [BIN.dcmencap, BIN.pdf2dcm]);
+        await expect(
+            builder.buildEncapsulatedPdf(pdf, study, path.join(dir, 'o.dcm')),
+        ).rejects.toBeInstanceOf(ToolMissingError);
+    });
+
+    it('does not fall back on a failure other than a missing tool', async () => {
+        const { pdf, builder } = setup('%PDF-1.4\n');
+        const run = (builder as unknown as { run: jest.Mock }).run.mockRejectedValue(
+            new Error('bad'),
+        );
+        await expect(
+            builder.buildEncapsulatedPdf(pdf, study, path.join(dir, 'o.dcm')),
+        ).rejects.toThrow('bad');
+        expect(run).toHaveBeenCalledTimes(1);
+        expect(run.mock.calls[0][0]).toBe(BIN.dcmencap);
     });
 });

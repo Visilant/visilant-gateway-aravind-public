@@ -44,6 +44,7 @@ function worker(opts: {
     store?: jest.Mock;
     exists?: jest.Mock;
     remove?: jest.Mock;
+    isHeld?: jest.Mock;
     config?: GatewayConfig;
 }) {
     const storeClient = { store: opts.store ?? jest.fn().mockResolvedValue(undefined) };
@@ -52,7 +53,13 @@ function worker(opts: {
         remove: opts.remove ?? jest.fn().mockResolvedValue(undefined),
         absolutePath: (key: string) => `/tmp/${key}`,
     };
-    const retention = { prune: jest.fn().mockResolvedValue({ removed: 0 }) };
+    const retention = {
+        prune: jest.fn().mockResolvedValue({ removed: 0 }),
+        isHeld: opts.isHeld ?? jest.fn().mockResolvedValue(false),
+        removeFiles: jest.fn(async (capture: CaptureEntity) => {
+            await storage.remove(capture.dicom_path);
+        }),
+    };
     const sync = new SyncWorker(
         opts.config ?? config(),
         logger as never,
@@ -103,6 +110,26 @@ describe('successful send', () => {
         await sync.tick();
 
         expect(order).toEqual(['store', 'remove']);
+    });
+
+    // A screening report still to be built prints this photograph.
+    it('keeps a confirmed file that a waiting report needs, and still counts it sent', async () => {
+        await queue('a');
+        const remove = jest.fn().mockResolvedValue(undefined);
+        const { sync, retention } = worker({ remove, isHeld: jest.fn().mockResolvedValue(true) });
+
+        expect(await sync.tick()).toEqual({ sent: 1, failed: 0 });
+
+        expect(remove).not.toHaveBeenCalled();
+        expect(retention.removeFiles).not.toHaveBeenCalled();
+        expect((await repository.findById('a'))?.status).toBe(CaptureStatus.SENT);
+    });
+
+    it('still counts as sent when the hold cannot be checked', async () => {
+        await queue('a');
+        const { sync } = worker({ isHeld: jest.fn().mockRejectedValue(new Error('SQLITE_BUSY')) });
+        expect(await sync.tick()).toEqual({ sent: 1, failed: 0 });
+        expect((await repository.findById('a'))?.status).toBe(CaptureStatus.SENT);
     });
 
     it('keeps the local file when retention is KEEP', async () => {

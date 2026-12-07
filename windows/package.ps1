@@ -32,6 +32,10 @@ $magick = (Resolve-Path $ImageMagickDirectory).Path
 foreach ($tool in @('echoscu','findscu','storescu','img2dcm','dcm2json','dcmdump','dcmodify')) {
     if (-not (Test-Path (Join-Path $dcmtk "bin\$tool.exe"))) { throw "Missing DCMTK bin\$tool.exe" }
 }
+# The screening report PDF is wrapped by dcmencap or, on an older DCMTK, by pdf2dcm. The gateway tries them in that order, so one of the two is enough.
+if (-not ((Test-Path (Join-Path $dcmtk 'bin\dcmencap.exe')) -or (Test-Path (Join-Path $dcmtk 'bin\pdf2dcm.exe')))) {
+    throw 'Missing DCMTK bin\dcmencap.exe (or bin\pdf2dcm.exe on an older DCMTK). The screening report needs one of them.'
+}
 if (-not (Test-Path (Join-Path $magick 'magick.exe'))) { throw 'Use a portable ImageMagick distribution with magick.exe at its root.' }
 # An installed (not portable) ImageMagick finds its coder modules through registry keys.
 # run.ps1 points it at the bundled modules instead, so test the copy the same way: a

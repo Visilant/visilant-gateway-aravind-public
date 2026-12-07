@@ -136,6 +136,11 @@ export class SyncWorker {
         return { sent, failed };
     }
 
+    private async removeUnlessHeld(capture: CaptureEntity): Promise<void> {
+        if (await this.retention.isHeld(capture)) return;
+        await this.retention.removeFiles(capture);
+    }
+
     private async send(capture: CaptureEntity): Promise<boolean> {
         try {
             if (!(await this.storage.exists(capture.dicom_path))) {
@@ -164,7 +169,9 @@ export class SyncWorker {
             // Only now, with the archive's acknowledgement in hand, is the local copy
             // redundant. Deleting any earlier would lose the photograph on a failure.
             if (this.config.retention === 'DELETE_ON_SENT') {
-                await this.storage.remove(capture.dicom_path).catch((err: unknown) => {
+                // A photograph that a waiting screening report prints stays until that
+                // report is built; RetentionService.releaseHeld removes it then.
+                await this.removeUnlessHeld(capture).catch((err: unknown) => {
                     this.logger.error(
                         `capture ${capture.id} was stored but its local file could not be removed: ` +
                             `${err instanceof Error ? err.message : String(err)}`,

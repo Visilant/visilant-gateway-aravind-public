@@ -40,7 +40,9 @@ if ($build.PSObject.Properties['build_id']) {
 }
 # Resolve packaged tools explicitly; inherited per-user overrides must not select a
 # different executable when Task Scheduler runs as SYSTEM.
-foreach ($tool in @('echoscu','findscu','storescu','img2dcm','dcm2json','dcmdump','dcmodify')) {
+# dcmencap and pdf2dcm: the bundle has at least one (package.ps1 checks); the gateway
+# falls back from the first to the second when the first file is not there.
+foreach ($tool in @('echoscu','findscu','storescu','img2dcm','dcm2json','dcmdump','dcmodify','dcmencap','pdf2dcm')) {
     [Environment]::SetEnvironmentVariable(($tool.ToUpperInvariant() + '_BIN'), (Join-Path $PSScriptRoot "runtime\dcmtk\bin\$tool.exe"), 'Process')
 }
 $env:MAGICK_BIN = Join-Path $PSScriptRoot 'runtime\imagemagick\magick.exe'

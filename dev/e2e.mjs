@@ -14,7 +14,8 @@
 //   B  archive unreachable at first, then restarted with the right port — outage,
 //      backoff, FAILED + manual retry, power loss mid-send, idempotent re-send.
 //
-// Needs Docker, DCMTK (findscu, storescu, img2dcm, echoscu, dcm2json, dcmdump, dcmodify) and ImageMagick.
+// Needs Docker, DCMTK (findscu, storescu, img2dcm, echoscu, dcm2json, dcmdump, dcmodify,
+// and dcmencap or pdf2dcm) and ImageMagick.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -43,6 +44,7 @@ const DIMSE = { host: 'localhost', port: 11112 };
 const DEAD_PORT = 11199; // nothing listens here: the "archive is down" case
 
 const OP_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.77.1.5.1';
+const PDF_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.104.1'; // Encapsulated PDF Storage
 const RUN = Date.now().toString(36).slice(-6).toUpperCase();
 const PROCEDURE_ID = `ASI${RUN}`; // SH, <= 16
 const OTHER_PROCEDURE_ID = `OTH${RUN}`;
@@ -410,6 +412,61 @@ class Gateway {
     }
 }
 
+// ── screening report fixtures ─────────────────────────────────────────────────────────
+
+// The documented example (docs/report.md) for the given patient and captures.
+function reportExample({ patient, od, os }) {
+    const page = readFileSync(path.join(ROOT, 'docs', 'report.md'), 'utf8');
+    const example = JSON.parse(/### Full example\s+```json\r?\n([\s\S]*?)\r?\n```/.exec(page)[1]);
+    return {
+        ...example,
+        generated_at: new Date().toISOString(),
+        patient,
+        eyes: {
+            OD: { ...example.eyes.OD, capture_id: od },
+            OS: { ...example.eyes.OS, capture_id: os },
+        },
+    };
+}
+
+// A ready AI result, as the phone uploads it with a white-light photograph.
+function readyAssessment(lens) {
+    const task = (label, labels, confidence) => ({
+        label,
+        confidence,
+        probabilities: Object.fromEntries(
+            labels.map(name => [
+                name,
+                name === label ? confidence : (1 - confidence) / (labels.length - 1),
+            ]),
+        ),
+    });
+    return {
+        schemaVersion: 1,
+        status: 'ready',
+        modelRevision: 'e2e-models',
+        modelManifestSha256: 'a'.repeat(64),
+        assessedAt: new Date().toISOString(),
+        elapsedMs: 100,
+        cornea: task('normal', ['normal', 'active_infection', 'scar'], 0.95),
+        lens: task(lens, ['clear', 'immature', 'mature', 'pciol', 'abstain'], 0.98),
+        pterygium: {
+            ...task('negative', ['negative', 'positive'], 0.98),
+            positive: false,
+            positiveThreshold: 0.5,
+        },
+    };
+}
+
+// The page text with poppler's pdftotext, or null where it is not installed.
+function pdfToText(file) {
+    try {
+        return run('pdftotext', ['-layout', file, '-']).toString();
+    } catch {
+        return null;
+    }
+}
+
 // ── PACS verification ───────────────────────────────────────────────────────────────
 
 async function qido(route) {
@@ -504,6 +561,15 @@ async function main() {
             procedureId: PROCEDURE_ID,
             time: '120000',
         }, // submitted as a registered screening
+        reported: {
+            accession: `A${RUN}7`,
+            mrn: `MRN${RUN}7`,
+            name: 'IYER^ANAND',
+            dob: '19610315',
+            sex: 'M',
+            procedureId: PROCEDURE_ID,
+            time: '123000',
+        }, // a screening with a screening report
     };
     await step('worklist orders seeded into the MWL server', async () => {
         for (const order of Object.values(orders)) order.studyUid = await seedOrder(order);
@@ -620,7 +686,14 @@ async function main() {
         const accessions = worklist.map(e => e.accession_number).sort();
         eq(
             accessions,
-            [orders.main, orders.rasUid, orders.noName, orders.outage, orders.screened]
+            [
+                orders.main,
+                orders.rasUid,
+                orders.noName,
+                orders.outage,
+                orders.screened,
+                orders.reported,
+            ]
                 .map(o => o.accession)
                 .sort(),
             'accessions',
@@ -1038,6 +1111,238 @@ async function main() {
             (await freshWorklist()).some(e => e.accession_number === orders.main.accession),
             'legacy order was hidden',
         );
+    });
+
+    // ── Gateway A: the screening report ───────────────────────────────────────────
+    // The phone sends the result it showed; the gateway renders the PDF, wraps it as
+    // Encapsulated PDF and stores it in the study of the photographs. Gateway A deletes
+    // files on send, so this also proves the photographs are kept for a waiting report.
+    section = 'A screening report';
+    const reported = { id: `e2e-report-${RUN}`, OD: `e2e-${RUN}-r-od`, OS: `e2e-${RUN}-r-os` };
+    const reportResult = reportExample({
+        patient: {
+            id: orders.reported.mrn,
+            name: 'ANAND IYER',
+            age: '65',
+            exam_date: '1 Dec 2026',
+        },
+        od: reported.OD,
+        os: reported.OS,
+    });
+    const reportStatus = async () =>
+        (await A.request('GET', `/screenings/${reported.id}`)).json.data;
+    const reportedUpload = async (key, laterality, lens, entry) => {
+        const { submission: _status, ...row } = entry;
+        const form = new FormData();
+        form.append('file', new Blob([FIX.baseline], { type: 'image/jpeg' }), 'eye.jpg');
+        form.append('worklist_entry', JSON.stringify(row));
+        form.append('screening_id', reported.id);
+        form.append('laterality', laterality);
+        form.append('light', 'WHITE');
+        form.append('ai_assessment', JSON.stringify(readyAssessment(lens)));
+        return A.request('POST', '/captures', { form, headers: { 'Idempotency-Key': key } });
+    };
+    const reportedFolder = () => path.join(A.config.storage_root, orders.reported.accession);
+    let reportedEntry;
+    await step('capabilities advertise the report', async () => {
+        eq(
+            (await A.request('GET', '/screenings/capabilities')).json.data.report,
+            1,
+            'report capability',
+        );
+        reportedEntry = (await freshWorklist()).find(
+            e => e.accession_number === orders.reported.accession,
+        );
+        assert(reportedEntry, 'reported order missing from worklist');
+    });
+    await step(
+        'the result sent right after registration is stored and waits for the captures',
+        async () => {
+            const registered = await A.request('POST', '/screenings', {
+                body: {
+                    id: reported.id,
+                    source_scope: reportedEntry.source_scope,
+                    order: {
+                        accession_number: reportedEntry.accession_number,
+                        study_instance_uid: reportedEntry.study_instance_uid,
+                        step_id: reportedEntry.scheduled?.step_id ?? null,
+                    },
+                    capture_ids: [reported.OD, reported.OS],
+                },
+            });
+            eq(registered.status, 200, `register (${registered.text})`);
+            const res = await A.request('PUT', `/screenings/${reported.id}/report`, {
+                body: reportResult,
+            });
+            eq(res.status, 200, `report (${res.text})`);
+            eq(res.json.data.state, 'WAITING', 'report state');
+            eq(
+                (await A.request('GET', `/screenings/${reported.id}/report/pdf`)).status,
+                404,
+                'PDF before it is built',
+            );
+            eq(
+                (
+                    await A.request('PUT', `/screenings/${reported.id}/report`, {
+                        token: null,
+                        body: reportResult,
+                    })
+                ).status,
+                401,
+                'no token',
+            );
+            eq(
+                (
+                    await A.request('PUT', `/screenings/${reported.id}/report`, {
+                        body: { ...reportResult, extra: 1 },
+                    })
+                ).status,
+                400,
+                'unknown key',
+            );
+        },
+    );
+    await step(
+        'the first photograph reaches PACS and stays on disk for the waiting report',
+        async () => {
+            const res = await reportedUpload(reported.OD, 'R', 'mature', reportedEntry);
+            eq(res.status, 200, `upload (${res.text})`);
+            await A.waitStatus(res.json.data.id, 'SENT', 30_000);
+            assert(
+                existsSync(path.join(reportedFolder(), `${res.json.data.id}.dcm`)),
+                'held photograph was deleted on send',
+            );
+            eq((await reportStatus()).report.state, 'WAITING', 'report state');
+        },
+    );
+    await step(
+        'after the last capture the report is rendered, wrapped and stored in PACS',
+        async () => {
+            const res = await reportedUpload(reported.OS, 'L', 'immature', reportedEntry);
+            eq(res.status, 200, `upload (${res.text})`);
+            const status = await waitFor(
+                'the report to reach PACS',
+                async () => {
+                    const current = await reportStatus();
+                    if (['FAILED', 'REJECTED', 'CANCELLED'].includes(current.report?.state))
+                        throw new Error(
+                            `report ${current.report.state} (${current.report.reason})\n${A.log().slice(-2000)}`,
+                        );
+                    return current.report?.state === 'SENT' && current.state === 'COMPLETED'
+                        ? current
+                        : null;
+                },
+                60_000,
+                500,
+            );
+            eq(status.captures.length, 2, 'declared captures'); // the report is not one of them
+            const row = (await A.captures()).find(c => c.id === status.report.gateway_capture_id);
+            eq(row?.kind, 'REPORT', 'queue row kind');
+            eq(row?.status, 'SENT', 'queue row status');
+        },
+    );
+    await step(
+        'PACS holds an Encapsulated PDF in the study of the photographs, with their patient and study keys',
+        async () => {
+            const meta = await instancesOf(orders.reported.studyUid, 3);
+            eq(meta.length, 3, 'instances in the study');
+            const documents = meta.filter(ds => v(ds, '00080016') === PDF_SOP_CLASS);
+            const images = meta.filter(ds => v(ds, '00080016') === OP_SOP_CLASS);
+            eq([documents.length, images.length], [1, 2], 'documents and images');
+            const [doc] = documents,
+                [image] = images;
+            eq(v(doc, '00080060'), 'DOC', 'Modality');
+            eq(v(doc, '0008103E'), 'AI SCREENING REPORT', 'Series Description');
+            eq(String(v(doc, '00200011')), '9', 'Series Number');
+            eq(v(doc, '00420010'), 'Visilant screening report', 'Document Title');
+            eq(v(doc, '00420012'), 'application/pdf', 'MIME type');
+            eq(v(doc, '00280301'), 'YES', 'Burned In Annotation');
+            eq(v(doc, '00080070'), 'Visilant', 'Manufacturer');
+            eq(pn(doc, '00100010'), orders.reported.name, 'Patient Name');
+            eq(v(doc, '00100020'), orders.reported.mrn, 'Patient ID');
+            for (const tag of [
+                '00100030',
+                '00100040',
+                '0020000D',
+                '00080050',
+                '00200010',
+                '00080020',
+                '00080030',
+            ]) {
+                eq(v(doc, tag), v(image, tag), `tag ${tag} equals the photograph's`);
+            }
+            assert(
+                v(doc, '0020000E') !== v(image, '0020000E'),
+                'report shares a series with a photograph',
+            );
+            const size = v(doc, '00420015');
+            assert(Number(size) > 10_000, `Encapsulated Document Length looks wrong: ${size}`);
+        },
+    );
+    await step('the archive returns the PDF, and it shows the result', async () => {
+        const [doc] = (await qido(`/studies/${orders.reported.studyUid}/metadata`)).filter(
+            ds => v(ds, '00080016') === PDF_SOP_CLASS,
+        );
+        const res = await fetch(
+            `${QIDO}/studies/${orders.reported.studyUid}/series/${v(doc, '0020000E')}/instances/${v(doc, '00080018')}`,
+            { headers: { Accept: 'multipart/related; type="application/dicom"' } },
+        );
+        eq(res.status, 200, 'WADO-RS status');
+        const bytes = Buffer.from(await res.arrayBuffer());
+        const start = bytes.indexOf('%PDF-1.4');
+        assert(start > 0, 'no PDF inside the stored object');
+        const pdfPath = path.join(work, 'report-from-pacs.pdf');
+        writeFileSync(pdfPath, bytes.subarray(start, bytes.lastIndexOf('%%EOF') + 5));
+        const text = pdfToText(pdfPath);
+        if (text === null) {
+            console.log('    (pdftotext not installed: the page text was not checked)');
+            return;
+        }
+        const flat = text.replace(/\s+/g, ' ');
+        for (const expected of [
+            'Patient Info:',
+            orders.reported.mrn,
+            'ANAND IYER',
+            'Eye Examination:',
+            'AI-Supported Analysis:',
+            'Mature cataract',
+            'Immature cataract',
+            reportResult.referral,
+            'BCVA ≤6/12',
+            reportResult.disclaimer.slice(0, 60),
+        ]) {
+            assert(flat.includes(expected), `PDF from PACS does not show: ${expected}`);
+        }
+    });
+    await step(
+        'once delivered, nothing of the report or its photographs is left on disk (DELETE_ON_SENT)',
+        async () => {
+            await waitFor(
+                'the report files to be removed',
+                () => readdirSync(reportedFolder()).length === 0,
+                10_000,
+                300,
+            );
+        },
+    );
+    await step('the same result again changes nothing; a different one is refused', async () => {
+        const before = (await A.captures()).length;
+        const again = await A.request('PUT', `/screenings/${reported.id}/report`, {
+            body: reportResult,
+        });
+        eq(again.status, 200, 'same result');
+        eq(again.json.data.state, 'SENT', 'state');
+        eq(
+            (
+                await A.request('PUT', `/screenings/${reported.id}/report`, {
+                    body: { ...reportResult, referral: 'Another referral' },
+                })
+            ).status,
+            409,
+            'different result',
+        );
+        eq((await A.captures()).length, before, 'queue length');
+        eq((await instancesOf(orders.reported.studyUid, 3)).length, 3, 'PACS instances');
     });
 
     // ── Gateway B: the archive goes away ───────────────────────────────────────────

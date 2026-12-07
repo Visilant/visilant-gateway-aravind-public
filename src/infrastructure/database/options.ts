@@ -3,6 +3,7 @@ import type { BetterSqlite3ConnectionOptions } from 'typeorm/driver/better-sqlit
 import {
     CaptureEntity,
     ScreeningEntity,
+    ScreeningReportEntity,
     SettingEntity,
     TelemetryEventEntity,
     UserEntity,
@@ -24,7 +25,14 @@ export function buildDataSourceOptions(databasePath: string): BetterSqlite3Conne
     return {
         type: 'better-sqlite3',
         database: databasePath,
-        entities: [CaptureEntity, ScreeningEntity, SettingEntity, TelemetryEventEntity, UserEntity],
+        entities: [
+            CaptureEntity,
+            ScreeningEntity,
+            ScreeningReportEntity,
+            SettingEntity,
+            TelemetryEventEntity,
+            UserEntity,
+        ],
         migrations: [MIGRATIONS_GLOB],
         synchronize: false,
         prepareDatabase: db => {

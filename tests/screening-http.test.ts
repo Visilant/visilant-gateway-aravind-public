@@ -231,6 +231,7 @@ test('app contract: an order with no scheduled step registers with step_id null,
     expect(capability).toEqual({
         screening_delivery: 1,
         screening_release: 1,
+        report: 1,
         source_scope: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     const [row] = (await request('/worklist')).json.data;

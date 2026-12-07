@@ -3,6 +3,7 @@ import {
     CaptureFileMissingError,
     CaptureNotFoundError,
     DicomPreviewService,
+    ReportPreviewUnsupportedError,
 } from '../src/application/services/DicomPreviewService';
 import { mapPreviewError } from '../src/presentation/controllers/dicom-preview.controller';
 import { DicomJsonParseError, PixelDataNotEncapsulatedError } from '../src/infrastructure/dicom';
@@ -40,6 +41,16 @@ test('tags and previews use the storage-confined absolute path', async () => {
     expect(inspector.readTags).toHaveBeenCalledWith('/storage/key');
     expect(inspector.extractJpeg).toHaveBeenCalledWith('/storage/key');
     expect(await service.filePath('id')).toBe('/storage/key');
+});
+// A screening report is a PDF document, not an image.
+test('a report row has no preview and no image tags, but its DICOM file can be downloaded', async () => {
+    repository.findById.mockResolvedValue({ id: 'id', dicom_path: 'key', kind: 'REPORT' });
+    await expect(service.preview('id')).rejects.toBeInstanceOf(ReportPreviewUnsupportedError);
+    await expect(service.tags('id')).rejects.toBeInstanceOf(ReportPreviewUnsupportedError);
+    expect(inspector.readTags).not.toHaveBeenCalled();
+    expect(inspector.extractJpeg).not.toHaveBeenCalled();
+    expect(await service.filePath('id')).toBe('/storage/key');
+    expect((mapPreviewError(new ReportPreviewUnsupportedError()) as HttpError).httpCode).toBe(415);
 });
 test.each([
     [new CaptureNotFoundError('id'), 404],

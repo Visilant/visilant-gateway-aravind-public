@@ -13,7 +13,7 @@ import {
     ValidationArguments,
 } from 'class-validator';
 import { isAiAssessment, type AiAssessment } from '../../domain/assessment';
-import { CaptureStatus } from '../../infrastructure/database';
+import { CaptureStatus, type CaptureKind } from '../../infrastructure/database';
 import type { CaptureTags } from '../../infrastructure/dicom';
 import { WorklistEntryDto } from './worklist.dto';
 
@@ -117,6 +117,8 @@ export interface CaptureRowDto {
     diagnostic_run_id: string | null;
     diagnostic_operation_id: string | null;
     enqueued_at: string | null;
+    // IMAGE, or REPORT for a screening report the gateway rendered.
+    kind: CaptureKind;
     file_present: boolean;
 }
 export type CaptureTagsDto = CaptureTags;

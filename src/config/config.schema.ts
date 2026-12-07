@@ -164,6 +164,15 @@ export class HttpsConfig {
     key_path!: string;
 }
 
+// The screening report PDF the gateway renders from the result a phone sends. See
+// docs/report.md.
+export class ReportConfig {
+    // Off: the PDF is rendered and kept under storage_root, and nothing is sent. For a
+    // site whose PACS refuses Encapsulated PDF Storage (1.2.840.10008.5.1.4.1.1.104.1).
+    @IsBoolean()
+    send_to_pacs: boolean = true;
+}
+
 export class GatewayConfig {
     // Identifies this centre. Pinned into the JWT payload as tenant_id so the app,
     // which sends x-tenant-id on every request, needs no change.
@@ -252,4 +261,10 @@ export class GatewayConfig {
     @ValidateNested()
     @Type(() => TelemetryConfig)
     telemetry: TelemetryConfig = new TelemetryConfig();
+
+    // Optional block: a config without it sends reports to the PACS.
+    @IsDefined()
+    @ValidateNested()
+    @Type(() => ReportConfig)
+    report: ReportConfig = new ReportConfig();
 }

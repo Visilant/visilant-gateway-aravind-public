@@ -11,6 +11,7 @@ export {
     DicomNodeConfig,
     HttpsConfig,
     MwlNodeConfig,
+    ReportConfig,
     TelemetryConfig,
 } from './config.schema';
 

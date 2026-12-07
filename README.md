@@ -41,6 +41,11 @@ This repository holds **only the gateway**. The capture app and its AI models ar
 included. The gateway accepts an optional AI result that the app sends with a photograph,
 checks its format and stores it in a private DICOM tag. It does not run any model.
 
+The app can also send the **screening report** it showed the operator (a referral and an
+explanation from its own rules). The gateway renders that result as a one-page PDF and
+sends it to the PACS as an Encapsulated PDF object in the same study. It does not run the
+rules. See [docs/report.md](docs/report.md).
+
 ## Get started
 
 Everything runs on **Windows 10 or 11, 64-bit**. You need **Git** and **Node 22** (not 24).
@@ -96,15 +101,16 @@ For working on the code. Run them in PowerShell from the repository folder.
 
 `GET /health` checks the database, the queue, free disk space, and sends a DICOM C-ECHO to
 both servers. It returns `200` when everything works and `503` when something does not,
-with a `detail` on the check that failed. It is also `503` while any photograph is `FAILED`.
+with a `detail` on the check that failed. It is also `503` while any photograph or
+screening report is `FAILED`.
 
 ## Technology
 
 TypeScript on Node 22. HTTP with routing-controllers and Express, dependency injection with
 TypeDI, validation with class-validator, database with TypeORM over SQLite
 (better-sqlite3). The DICOM work is done by the DCMTK command-line tools (`findscu`,
-`img2dcm`, `storescu`, `echoscu`, `dcm2json`, `dcmdump`, `dcmodify`) and ImageMagick
-(`magick`).
+`img2dcm`, `storescu`, `echoscu`, `dcm2json`, `dcmdump`, `dcmodify`, `dcmencap`) and
+ImageMagick (`magick`). The screening report PDF is rendered with pdfkit.
 
 ## Patient data
 

@@ -163,7 +163,8 @@ Open http://127.0.0.1:8081. Use an empty folder for `GATEWAY_SETUP_DIR`, never
 | Command | What it runs |
 |---|---|
 | `npm test -- --runInBand` | All Jest tests. The tests that need real DCMTK are skipped |
-| `$env:TEST_DCMTK = '1'; npm test -- --runInBand` | Also builds and reads real DICOM files with DCMTK and ImageMagick |
+| `$env:TEST_DCMTK = '1'; npm test -- --runInBand` | Also builds and reads real DICOM files with DCMTK and ImageMagick, and renders a screening report into a real Encapsulated PDF object |
+| `npx ts-node dev/report-sample.ts` | Not a test: renders `docs/samples/screening-report-sample.pdf` again from the example in [report.md](report.md), with two drawn "photographs". Needs ImageMagick. Run it after changing the report page and look at the result |
 | `npm run e2e` | Needs Docker Desktop, and DCMTK and ImageMagick on `PATH`. Builds the gateway, starts the local archive if needed, and drives two real gateways over HTTP the way the phone does: worklist, upload, delivery, PACS outage, back-off, `FAILED` and retry, power cut during a send, repeated uploads. Add `-- --keep` to keep its folders and logs. The clean-shutdown check is skipped on Windows, which cannot ask a process to shut down gracefully |
 | `npm run check` | Typecheck, tests and build. CI runs the same steps |
 
@@ -268,6 +269,7 @@ replace a release. If the script stops:
 |---|---|---|
 | `Build with Node 22.` / `Build with Windows x64 Node.` | Wrong `node.exe` first on `PATH` | `nvm use 22`, or install the 64-bit Node 22 |
 | `Missing DCMTK bin\<tool>.exe` | Incomplete DCMTK folder | Extract the full DCMTK ZIP; it must have a `bin` folder |
+| `Missing DCMTK bin\dcmencap.exe (or bin\pdf2dcm.exe on an older DCMTK)` | The DCMTK folder has neither tool that wraps the screening report PDF | Use the full DCMTK ZIP, 3.7.0 as `windows\setup.ps1` downloads |
 | `Use a portable ImageMagick distribution with magick.exe at its root.` | Wrong folder | `magick.exe` must be directly inside the folder |
 | `ImageMagick could not read and convert a JPEG image.` | ImageMagick cannot find its modules | Use the portable build |
 | `Repository dependencies are missing.` | `npm ci` not run | Run `npm.cmd ci` first |

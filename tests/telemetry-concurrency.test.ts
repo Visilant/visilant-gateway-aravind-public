@@ -139,7 +139,11 @@ test('captures keep reaching the archive while phones send telemetry', async () 
         captures,
         store as never,
         storage as never,
-        { prune: jest.fn() } as never,
+        {
+            prune: jest.fn(),
+            isHeld: jest.fn().mockResolvedValue(false),
+            removeFiles: jest.fn().mockResolvedValue(undefined),
+        } as never,
     );
     const noise = Array.from({ length: 30 }, (_, i) =>
         i % 3 === 0 ? telemetry.record('gateway.heartbeat', {}) : telemetry.ingest(events(2), true),

@@ -24,6 +24,7 @@ flowchart TB
         SS["ScreeningService"]
         SW["SyncWorker<br/>(timer)"]
         RS["RetentionService"]
+        RP["ReportService"]
     end
     subgraph infra["Adapters (infrastructure)"]
         WC["WorklistClient<br/>findscu + dcm2json"]
@@ -31,6 +32,7 @@ flowchart TB
         ST["DicomStoreClient<br/>storescu"]
         REPO["Repositories<br/>TypeORM / SQLite"]
         DISK["LocalDiskStorage"]
+        PDF["ReportPdfRenderer<br/>pdfkit"]
     end
     C1 --> WS --> WC
     WS --> SS
@@ -41,6 +43,11 @@ flowchart TB
     SW --> ST
     SW --> REPO
     SW --> RS --> DISK
+    C3 --> RP --> PDF
+    CS --> RP
+    RP --> DB
+    RP --> REPO
+    RP --> DISK
 ```
 
 ## Layers
@@ -65,12 +72,14 @@ database and the diagnostics recorder (`src/tokens.ts`).
 | `src/index.ts` | Start-up: load config, open the database and run migrations, recover interrupted sends, record telemetry start-up, start the HTTP server and the timers |
 | `src/config/` | `config.json` schema and loader. The process will not start with an invalid config |
 | `src/domain/assessment.ts` | Format of the optional AI result that the phone sends |
+| `src/domain/report.ts` | Format of the screening report result that the phone sends |
 | `src/application/dto/` | Request and response shapes, with validation rules |
 | `src/application/services/` | Business logic (see below) |
 | `src/infrastructure/dicom/` | Worklist query, DICOM file build, C-STORE, C-ECHO, DICOM tag and code constants |
 | `src/infrastructure/database/` | Entities, repositories, TypeORM data source |
 | `src/infrastructure/storage/` | Where `.dcm` files are written on disk |
 | `src/infrastructure/image/jpeg.ts` | Reads the JPEG header (baseline or progressive, EXIF rotation) |
+| `src/infrastructure/report/` | Renders the screening report PDF (pdfkit) |
 | `src/infrastructure/diagnostics/` | Optional timing recorder used for performance investigation |
 | `src/infrastructure/logger/` | Logger: console, plus a rotating file when `GATEWAY_LOG_DIR` is set |
 | `src/tokens.ts` | Injection tokens for the values made at start-up |
@@ -80,7 +89,7 @@ database and the diagnostics recorder (`src/tokens.ts`).
 | `src/cli/manage-users.ts` | `npm run users` |
 | `migrations/` | Generated database migrations. They run automatically at start-up |
 | `windows/` | PowerShell scripts: `setup.ps1` (one command from a clone to the setup wizard), and the scripts that build, install and run the Windows bundle |
-| `dev/` | Local test PACS, worklist seeding, end-to-end test |
+| `dev/` | Local test PACS, worklist seeding, end-to-end test, the sample report script |
 | `tests/` | Jest tests |
 
 ### Services
@@ -91,8 +100,10 @@ database and the diagnostics recorder (`src/tokens.ts`).
 | `CaptureService` | Accepts one photograph: checks it against its screening, works out the series and UIDs, builds the DICOM file, adds a `PENDING` row |
 | `ScreeningService` | A *screening* is the set of photographs for one order. It tracks when every photograph is in the PACS (`COMPLETED`) and lets an operator release a screening that cannot finish |
 | `SyncWorker` | Sends `PENDING` captures to the PACS in batches of 10: as soon as one is accepted (`send_immediately`) and every `sync_interval_seconds`, with exponential back-off |
-| `RetentionService` | Under `retention: KEEP`, after each delivery and once at start-up, deletes sent `.dcm` files beyond the newest `retention_keep_count`. (`DELETE_ON_SENT` is handled in `SyncWorker`) |
+| `RetentionService` | Under `retention: KEEP`, after each delivery and once at start-up, deletes sent `.dcm` files beyond the newest `retention_keep_count`. (`DELETE_ON_SENT` is handled in `SyncWorker`.) Under both settings it holds the two photographs a waiting screening report needs |
 | `ScreeningExpiry` | Releases screenings that have had no activity for `screening_expiry_days` |
+| `ReportService` | Takes the screening report result from the phone, checks it against the captures, renders the PDF, wraps it as Encapsulated PDF and queues it for the PACS. See [report.md](report.md) |
+| `ReportWorker` | At start-up and every five minutes, looks again at every report still waiting: finishes one interrupted by a power cut, retries a failed build when it is due, cancels one whose screening was released. With `report.send_to_pacs` off it also takes unsent reports out of the queue |
 | `HealthService` | `GET /health` |
 | `AuthService`, `SecretService` | Sign-in, JWT tokens, signing secrets stored in SQLite |
 | `DicomPreviewService` | Preview image and tags for the operator page |
@@ -156,6 +167,37 @@ Important points:
 
 Details: [dicom-output.md](dicom-output.md).
 
+## A screening report
+
+The phone decides the referral and shows it. The gateway only prints what it is sent.
+
+```mermaid
+sequenceDiagram
+    participant P as Phone
+    participant G as Gateway
+    participant D as Disk + SQLite
+    participant A as PACS
+    P->>G: POST /screenings
+    P->>G: PUT /screenings/:id/report (the result the operator saw)
+    G->>D: row WAITING, result file
+    G-->>P: 200 report state WAITING
+    P->>G: POST /captures (each photograph)
+    Note over G: last declared capture accepted
+    G->>G: check the result against the two white-light captures
+    G->>G: render PDF (pdfkit), wrap as Encapsulated PDF (dcmencap)
+    G->>D: .pdf and .dcm, queue row kind REPORT, report row FILED
+    G->>A: C-STORE, through the same queue as the photographs
+```
+
+- The report is not one of the screening's declared captures. `COMPLETED` never waits
+  for it, and a report that fails never touches the images.
+- The result holds the patient's name, so it is a file under `storage_root`, never a
+  database value. It is deleted as soon as the PDF exists.
+- The PDF and the DICOM file are named from the screening ID and the SOP Instance UID is
+  derived from it. Building the report again after a power cut gives the same object.
+
+Details: [report.md](report.md).
+
 ## Capture states
 
 ```mermaid
@@ -182,6 +224,8 @@ hours and no one on site to fix things.
 - Everything that matters is in SQLite. Nothing important is kept only in memory.
 - At start-up, rows left in `SENDING` go back to `PENDING`.
 - A `.dcm` file is never deleted before the PACS has confirmed it.
+- A screening report that was waiting or half built when the power went is finished at
+  the next start.
 - Database migrations run at start-up and must be safe to run on a centre's existing data.
 - Error messages must say what failed and what to do, because the log is the only
   diagnosis anyone gets.

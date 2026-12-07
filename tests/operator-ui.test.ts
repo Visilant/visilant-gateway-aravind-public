@@ -226,6 +226,72 @@ test.each([
     expect(ui.root.innerHTML).toContain(`<h1>${heading}</h1>`);
 });
 
+test('a study shows its screening report with a PDF download, and asks for no preview of the report row', async () => {
+    const image = {
+        id: 'capture',
+        kind: 'IMAGE',
+        study_instance_uid: 'study',
+        accession_number: 'demo',
+        file_present: true,
+    };
+    const report = {
+        id: 'report-row',
+        kind: 'REPORT',
+        study_instance_uid: 'study',
+        accession_number: 'demo',
+        file_present: true,
+    };
+    const ui = page(async url => {
+        if (url === '/captures/capture') return json(image);
+        if (url.startsWith('/captures?')) return json([image, report]);
+        if (url === '/system/config') return json({ config: { store: { called_ae: 'PACS' } } });
+        if (url === '/screenings?view=all')
+            return json([
+                {
+                    id: 'screening-<1>',
+                    order: { study_instance_uid: 'study' },
+                    report: { state: 'FAILED', reason: 'delivery_failed' },
+                },
+                {
+                    id: 'rejected',
+                    order: { study_instance_uid: 'study' },
+                    report: { state: 'REJECTED', reason: 'wrong_eye' },
+                },
+                {
+                    id: 'elsewhere',
+                    order: { study_instance_uid: 'another study' },
+                    report: { state: 'SENT', reason: null },
+                },
+                { id: 'none', order: { study_instance_uid: 'study' }, report: null },
+            ]);
+        if (url.endsWith('/preview')) return new Response('jpeg');
+        return json({ image_laterality: 'R' });
+    }, '#/captures/capture');
+    await settle();
+    const requested = ui.fetch.mock.calls.map(([url]) => url);
+    expect(requested).toContain('/captures/capture/preview');
+    expect(requested.some(url => url.includes('report-row'))).toBe(false);
+    expect(ui.root.innerHTML).toContain('<span>1 captures</span>');
+    expect(ui.root.innerHTML).toContain(
+        '<h2>Screening report</h2><button data-action="report-pdf" data-id="screening-&lt;1&gt;">Download PDF</button>',
+    );
+    expect(ui.root.innerHTML).toContain('Failed (delivery_failed)');
+    // A rejected report has no PDF to download.
+    expect(ui.root.innerHTML).toContain('Rejected (wrong_eye)');
+    expect(ui.root.innerHTML.match(/data-action="report-pdf"/g)).toHaveLength(1);
+    expect(ui.root.innerHTML).not.toContain('In PACS');
+
+    const button = { dataset: { action: 'report-pdf', id: 'screening-<1>' }, disabled: false };
+    // This test page has no DOM to save the file with; the request is what matters here.
+    await ui.documentEvents
+        .click({ target: { closest: () => button }, preventDefault() {} })
+        .catch(() => undefined);
+    expect(ui.fetch).toHaveBeenCalledWith(
+        '/screenings/screening-%3C1%3E/report/pdf',
+        expect.anything(),
+    );
+});
+
 const screening = (id: string, state: string, extra = {}) => ({
     id,
     state,
@@ -255,7 +321,9 @@ test('screenings page lists unfinished and released screenings, escaped', async 
     const ui = page(
         async () =>
             json([
-                screening('stuck', 'UPLOAD_PENDING'),
+                screening('stuck', 'UPLOAD_PENDING', {
+                    report: { state: 'WAITING', reason: null },
+                }),
                 screening('gone', 'RELEASED', {
                     released_at: '2026-10-03T00:00:00.000Z',
                     released_by: 'system:expiry',
@@ -270,6 +338,7 @@ test('screenings page lists unfinished and released screenings, escaped', async 
     expect(ui.root.innerHTML).toContain('&lt;b&gt;stuck&lt;/b&gt;');
     expect(ui.root.innerHTML).not.toContain('<b>stuck</b>');
     expect(ui.root.innerHTML).toContain('1 of 2 in PACS · 1 missing');
+    expect(ui.root.innerHTML).toContain('<td>Waiting for images</td>');
     expect(ui.root.innerHTML).toContain('No activity (automatic)');
     expect(ui.root.innerHTML).toContain('data-action="release" data-id="stuck"');
     expect(ui.root.innerHTML).not.toContain('data-id="gone"');

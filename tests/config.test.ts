@@ -147,6 +147,31 @@ describe('loadConfig', () => {
                 );
         });
     });
+    describe('report', () => {
+        it('sends reports to the PACS unless told otherwise', () => {
+            expect(loadConfig(writeConfig(VALID)).report.send_to_pacs).toBe(true);
+            expect(loadConfig(writeConfig({ ...VALID, report: {} })).report.send_to_pacs).toBe(
+                true,
+            );
+            expect(
+                loadConfig(writeConfig({ ...VALID, report: { send_to_pacs: false } })).report
+                    .send_to_pacs,
+            ).toBe(false);
+        });
+
+        it('rejects a value that is not true or false, and a misspelt key', () => {
+            for (const send_to_pacs of ['no', 0, null]) {
+                expect(() =>
+                    loadConfig(writeConfig({ ...VALID, report: { send_to_pacs } })),
+                ).toThrow(/report\.send_to_pacs/);
+            }
+            expect(() =>
+                loadConfig(writeConfig({ ...VALID, report: { send_to_pac: false } })),
+            ).toThrow(/report\.send_to_pac/);
+            expect(() => loadConfig(writeConfig({ ...VALID, report: null }))).toThrow(/report/);
+        });
+    });
+
     describe('telemetry', () => {
         const TELEMETRY = {
             enabled: true,

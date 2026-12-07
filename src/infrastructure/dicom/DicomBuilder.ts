@@ -16,9 +16,7 @@ import { BIN, LOCAL_TIMEOUT_MS } from './dicom.constants';
 // DICOM attributes written into the generated object. CONTAINS PHI — never logged.
 // Optional values that are absent are left for img2dcm to write empty (DICOM Type 2)
 // rather than invented.
-export interface DicomImageTags {
-    aiAssessment?: AiAssessment;
-    captureLight?: 'WHITE' | 'SLIT' | 'BLUE';
+export interface DicomStudyTags {
     patientName?: string;
     patientId?: string;
     patientBirthDate?: string; // DA: YYYYMMDD
@@ -35,13 +33,55 @@ export interface DicomImageTags {
     seriesDescription?: string;
     seriesNumber: number;
     instanceNumber: number;
+}
+
+export interface DicomImageTags extends DicomStudyTags {
+    aiAssessment?: AiAssessment;
+    captureLight?: 'WHITE' | 'SLIT' | 'BLUE';
     laterality: 'L' | 'R';
     pupilDilated?: string; // YES | NO
     illumination?: CodedConcept;
     lightPathFilter?: CodedConcept;
 }
 
-// The upload is not an image we can convert — the caller's fault, not the gateway's.
+// A screening report is a PDF document, not an image: the object is built from the same
+// patient and study keys, plus the document attributes added by buildEncapsulatedPdf.
+export interface DicomReportTags extends DicomStudyTags {
+    // The referral level the phone decided (urgent, prompt, ...). It goes into the series
+    // description and the document title, so a PACS user can see and sort by it without
+    // opening the PDF.
+    level?: string;
+}
+
+export const REPORT_SERIES_DESCRIPTION = 'AI SCREENING REPORT';
+export const REPORT_SERIES_NUMBER = 9;
+export const REPORT_DOCUMENT_TITLE = 'Visilant screening report';
+
+// How each referral level reads in the PACS. An unknown level adds nothing.
+export const REPORT_LEVEL_LABELS: Readonly<Record<string, string>> = {
+    urgent: 'Urgent',
+    prompt: 'Prompt',
+    non_urgent: 'Non-urgent',
+    clinical_correlation: 'Clinical correlation',
+    routine: 'Routine',
+};
+
+// "AI SCREENING REPORT - PROMPT" and "Visilant screening report - Prompt".
+export function reportLabels(level: string | undefined): {
+    seriesDescription: string;
+    documentTitle: string;
+} {
+    const label = level ? REPORT_LEVEL_LABELS[level] : undefined;
+    return label
+        ? {
+              seriesDescription: `${REPORT_SERIES_DESCRIPTION} - ${label.toUpperCase()}`,
+              documentTitle: `${REPORT_DOCUMENT_TITLE} - ${label}`,
+          }
+        : { seriesDescription: REPORT_SERIES_DESCRIPTION, documentTitle: REPORT_DOCUMENT_TITLE };
+}
+
+// The upload is not a file we can convert (a bad JPEG, or a report that is not a PDF) —
+// the caller's fault, not the gateway's. The name predates reports; the behaviour (400) is the same.
 export class InvalidImageError extends Error {}
 
 // ImageMagick messages that mean its installation is broken, whatever the input.
@@ -98,6 +138,45 @@ export class DicomBuilder extends DicomClient {
             }
         }
     }
+
+    // Wraps a PDF in an Encapsulated PDF Storage object (SOP class 1.2.840.10008.5.1.4.1.1.104.1,
+    // Modality DOC). Current DCMTK deprecates pdf2dcm in favour of dcmencap, and the Windows
+    // bundle's DCMTK version decides which one exists, so dcmencap is tried first.
+    @profile('dicom.buildPdf')
+    async buildEncapsulatedPdf(
+        pdfPath: string,
+        tags: DicomReportTags,
+        outputPath: string,
+    ): Promise<void> {
+        const head = await readHead(pdfPath, 5);
+        if (head.toString('latin1') !== '%PDF-') {
+            throw new InvalidImageError('report is not a PDF document');
+        }
+        await fs.mkdir(path.dirname(outputPath), { recursive: true });
+        const args = [
+            '--title',
+            reportLabels(tags.level).documentTitle,
+            ...buildReportKeyArgs(tags),
+            pdfPath,
+            outputPath,
+        ];
+        if (this.encapsulator !== 'pdf2dcm') {
+            try {
+                await this.run(BIN.dcmencap, args, 'dcmencap', LOCAL_TIMEOUT_MS);
+                return;
+            } catch (err) {
+                if (!(err instanceof ToolMissingError)) throw err;
+                this.logger.warn(
+                    'dcmencap not found; falling back to pdf2dcm for report conversion',
+                );
+                this.encapsulator = 'pdf2dcm';
+            }
+        }
+        // pdf2dcm prints a deprecation warning on stderr; that is not a failure.
+        await this.run(BIN.pdf2dcm, args, 'pdf2dcm', LOCAL_TIMEOUT_MS);
+    }
+
+    private encapsulator: 'dcmencap' | 'pdf2dcm' = 'dcmencap';
 
     // img2dcm keeps JPEG pixel data encapsulated rather than decoding it, and only
     // accepts a baseline frame. It also drops EXIF, so a capture the camera stored
@@ -180,8 +259,8 @@ async function readHead(filePath: string, bytes: number): Promise<Buffer> {
 
 // Maps tags to img2dcm `-k KEY=VALUE` arguments, skipping anything unset. Exported for
 // tests; the argument list is PHI and must never be logged.
-export function buildKeyArgs(tags: DicomImageTags): string[] {
-    const pairs: Array<[string, string | undefined]> = [
+function studyPairs(tags: DicomStudyTags): Array<[string, string | undefined]> {
+    return [
         ['PatientName', tags.patientName],
         ['PatientID', tags.patientId],
         ['PatientBirthDate', tags.patientBirthDate],
@@ -198,18 +277,43 @@ export function buildKeyArgs(tags: DicomImageTags): string[] {
         ['SeriesDescription', tags.seriesDescription],
         ['SeriesNumber', String(tags.seriesNumber)],
         ['InstanceNumber', String(tags.instanceNumber)],
-        ['Modality', 'OP'],
         ['Manufacturer', 'Visilant'],
+    ];
+}
+
+function toArgs(pairs: Array<[string, string | undefined]>): string[] {
+    const args: string[] = [];
+    for (const [key, value] of pairs) {
+        if (value !== undefined && value !== '') args.push('-k', `${key}=${value}`);
+    }
+    return args;
+}
+
+// Same patient, study and accession keys as an image, so the report lands in the study
+// the images are in. PHI, never logged.
+export function buildReportKeyArgs(tags: DicomReportTags): string[] {
+    return toArgs([
+        ...studyPairs({
+            ...tags,
+            seriesDescription: reportLabels(tags.level).seriesDescription,
+            seriesNumber: REPORT_SERIES_NUMBER,
+        }),
+        ['Modality', 'DOC'],
+        ['BurnedInAnnotation', 'YES'],
+    ]);
+}
+
+export function buildKeyArgs(tags: DicomImageTags): string[] {
+    const pairs: Array<[string, string | undefined]> = [
+        ...studyPairs(tags),
+        ['Modality', 'OP'],
         ['ImageLaterality', tags.laterality],
         // Row direction anterior, column direction toward the imaged eye's side.
         ['PatientOrientation', `A\\${tags.laterality}`],
         ['PupilDilated', tags.pupilDilated],
     ];
 
-    const args: string[] = [];
-    for (const [key, value] of pairs) {
-        if (value !== undefined && value !== '') args.push('-k', `${key}=${value}`);
-    }
+    const args = toArgs(pairs);
 
     const coded = (sequence: string, concept: CodedConcept | undefined) => {
         if (!concept) return;

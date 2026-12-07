@@ -8,7 +8,14 @@ import { LOGGER } from '../../tokens';
 import type { Logger } from '../logger';
 import { DicomClient } from './DicomClient';
 import { BIN, LOCAL_TIMEOUT_MS } from './dicom.constants';
-import { DicomJsonDataset, getPersonName, getSequence, getString, Tag } from './dicom.tags';
+import {
+    DicomJsonDataset,
+    getPersonName,
+    getSequence,
+    getString,
+    Tag,
+    toCommandLineTag,
+} from './dicom.tags';
 
 // dcm2json output for one capture is a few kilobytes once pixel data goes to a bulk
 // file, but a large private assessment or a long sequence should not trip the 1 MiB
@@ -39,6 +46,25 @@ export interface CaptureTags {
     private_creator: string | null;
     assessment: AiAssessment | null;
     assessment_error: 'unparseable' | null;
+}
+
+// What the screening report takes from a white-light photograph the gateway holds: the
+// patient and study keys the report object must share with the images, which eye it is,
+// and the AI result stored with it. CONTAINS PHI: never logged.
+export interface ReportSource {
+    patientName: string | null;
+    patientId: string | null;
+    patientBirthDate: string | null;
+    patientSex: string | null;
+    studyInstanceUid: string | null;
+    accessionNumber: string | null;
+    studyId: string | null;
+    studyDate: string | null;
+    studyTime: string | null;
+    referringPhysician: string | null;
+    studyDescription: string | null;
+    laterality: string | null;
+    assessment: AiAssessment | null;
 }
 
 export class PixelDataNotEncapsulatedError extends Error {
@@ -97,6 +123,24 @@ export function pickTags(dataset: DicomJsonDataset): CaptureTags {
         private_creator: getString(dataset, Tag.PrivateCreator),
         assessment,
         assessment_error,
+    };
+}
+
+export function pickReportSource(dataset: DicomJsonDataset): ReportSource {
+    return {
+        patientName: getPersonName(dataset, Tag.PatientName),
+        patientId: getString(dataset, Tag.PatientID),
+        patientBirthDate: getString(dataset, Tag.PatientBirthDate),
+        patientSex: getString(dataset, Tag.PatientSex),
+        studyInstanceUid: getString(dataset, Tag.StudyInstanceUID),
+        accessionNumber: getString(dataset, Tag.AccessionNumber),
+        studyId: getString(dataset, Tag.StudyID),
+        studyDate: getString(dataset, Tag.StudyDate),
+        studyTime: getString(dataset, Tag.StudyTime),
+        referringPhysician: getPersonName(dataset, Tag.ReferringPhysicianName),
+        studyDescription: getString(dataset, Tag.StudyDescription),
+        laterality: getString(dataset, Tag.ImageLaterality),
+        assessment: readAssessment(dataset).assessment,
     };
 }
 
@@ -177,7 +221,49 @@ export class DicomInspector extends DicomClient {
         }
     }
 
+    // The photograph for the screening report: the embedded JPEG, scaled so its long
+    // edge is at most `longEdge` pixels (never enlarged), upright, baseline, no metadata.
+    async extractScaledJpeg(file: string, longEdge: number): Promise<Buffer> {
+        const original = await this.extractJpeg(file);
+        const work = await fs.mkdtemp(path.join(os.tmpdir(), 'visilant-report-photo-'));
+        try {
+            const source = path.join(work, 'source.jpg');
+            const scaled = path.join(work, 'scaled.jpg');
+            await fs.writeFile(source, original, { mode: 0o600 });
+            await this.run(
+                BIN.magick,
+                [
+                    source,
+                    '-auto-orient',
+                    '-resize',
+                    `${longEdge}x${longEdge}>`,
+                    '-strip',
+                    '-interlace',
+                    'none',
+                    '-sampling-factor',
+                    '4:2:0',
+                    '-quality',
+                    '82',
+                    scaled,
+                ],
+                'report photo scale',
+                LOCAL_TIMEOUT_MS,
+            );
+            return await fs.readFile(scaled);
+        } finally {
+            await fs.rm(work, { recursive: true, force: true });
+        }
+    }
+
     async readTags(file: string): Promise<CaptureTags> {
+        return pickTags(await this.readDataset(file));
+    }
+
+    async readReportSource(file: string): Promise<ReportSource> {
+        return pickReportSource(await this.readDataset(file));
+    }
+
+    private async readDataset(file: string): Promise<DicomJsonDataset> {
         // Plain `dcm2json <file>` cannot be used on a capture: DCMTK 3.7.0 refuses to
         // inline compressed pixel data ("JSON InlineBinary encoding not supported for
         // compressed pixel data", exit 81) and leaves out the meta header, which holds
@@ -192,9 +278,24 @@ export class DicomInspector extends DicomClient {
             // a private temporary copy; the original capture is never modified.
             const metadata = path.join(work, 'metadata.dcm');
             await fs.copyFile(file, metadata);
+            // The gateway writes no Specific Character Set (0008,0005), and dcm2json
+            // refuses a file that has none as soon as one value holds a character
+            // outside ASCII (a name with an accent). The values are the UTF-8 text the
+            // phone sent, so the private copy is marked as UTF-8 when it says nothing.
+            // A file that does name a character set is left as it is.
+            const declared = await this.run(
+                BIN.dcmdump,
+                ['-q', '+P', toCommandLineTag(Tag.SpecificCharacterSet), metadata],
+                'dcmdump',
+                LOCAL_TIMEOUT_MS,
+            );
+            const assumeUtf8 =
+                declared.trim() === ''
+                    ? ['-i', `(${toCommandLineTag(Tag.SpecificCharacterSet)})=ISO_IR 192`]
+                    : [];
             await this.run(
                 BIN.dcmodify,
-                ['-nb', '-e', 'PixelData', metadata],
+                ['-nb', '-e', 'PixelData', ...assumeUtf8, metadata],
                 'dcmodify',
                 LOCAL_TIMEOUT_MS,
             );
@@ -215,7 +316,7 @@ export class DicomInspector extends DicomClient {
             if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset))
                 throw new DicomJsonParseError();
             await inlineBulkElement(dataset, Tag.VisilantAssessment, work);
-            return pickTags(dataset);
+            return dataset;
         } finally {
             await fs.rm(work, { recursive: true, force: true });
         }

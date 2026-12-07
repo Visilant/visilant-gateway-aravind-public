@@ -6,6 +6,10 @@ export const BIN = {
     findscu: process.env.FINDSCU_BIN || 'findscu',
     storescu: process.env.STORESCU_BIN || 'storescu',
     img2dcm: process.env.IMG2DCM_BIN || 'img2dcm',
+    // Either one wraps the report PDF. Current DCMTK ships dcmencap and deprecates
+    // pdf2dcm; an older DCMTK only has pdf2dcm. See DicomBuilder.buildEncapsulatedPdf.
+    dcmencap: process.env.DCMENCAP_BIN || 'dcmencap',
+    pdf2dcm: process.env.PDF2DCM_BIN || 'pdf2dcm',
     dcm2json: process.env.DCM2JSON_BIN || 'dcm2json',
     dcmdump: process.env.DCMDUMP_BIN || 'dcmdump',
     dcmodify: process.env.DCMODIFY_BIN || 'dcmodify',

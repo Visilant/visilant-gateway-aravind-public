@@ -33,6 +33,7 @@ const input = {
 const builder = { build: jest.fn() };
 const worker = { tick: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }) };
 const telemetry = { record: jest.fn().mockResolvedValue(null) };
+const reports = { captureAccepted: jest.fn().mockResolvedValue(undefined) };
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
 async function upload(name: string): Promise<string> {
@@ -66,6 +67,7 @@ beforeEach(async () => {
             touch: jest.fn().mockResolvedValue(undefined),
         } as never,
         telemetry as never,
+        reports as never,
     );
 });
 afterEach(async () => {
@@ -192,11 +194,52 @@ it('a failed screening activity update does not fail a capture that is already s
         worker as never,
         screenings as never,
         telemetry as never,
+        reports as never,
     );
     const created = await service.create(input, await upload('busy'), null, 'client-busy');
     expect(await repository.findById(created.id)).not.toBeNull();
     expect(worker.tick).toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not record activity'));
+});
+
+describe('a waiting screening report', () => {
+    beforeEach(async () => {
+        await database.query(`INSERT INTO screening (id, source_scope, order_key, accession_number, study_instance_uid, capture_ids, created_at, last_activity_at)
+            VALUES ('screening-1', 'scope', 'order', 'ACC1', '1.2.3', '["client-1","client-slow"]', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`);
+    });
+
+    it('is told about each accepted capture of its screening, but not about a repeat', async () => {
+        const screened = { ...input, screening_id: 'screening-1' } as CreateCaptureDto;
+        await service.create(screened, await upload('first'), null, 'client-1');
+        expect(reports.captureAccepted).toHaveBeenCalledTimes(1);
+        expect(reports.captureAccepted).toHaveBeenCalledWith('screening-1');
+        await service.create(screened, await upload('again'), null, 'client-1');
+        expect(reports.captureAccepted).toHaveBeenCalledTimes(1);
+    });
+
+    // The report is built after the answer, never as part of it.
+    it('does not hold up the capture while the report is built', async () => {
+        let finish: () => void = () => undefined;
+        reports.captureAccepted.mockReturnValueOnce(
+            new Promise<void>(resolve => {
+                finish = resolve;
+            }),
+        );
+        const created = await service.create(
+            { ...input, screening_id: 'screening-1' } as CreateCaptureDto,
+            await upload('slow'),
+            null,
+            'client-slow',
+        );
+        expect(created.status).toBe(CaptureStatus.PENDING);
+        finish();
+    });
+
+    it('marks every photograph as an IMAGE row', async () => {
+        const created = await service.create(input, await upload('kind'), null, 'client-kind');
+        expect((await repository.findById(created.id))?.kind).toBe('IMAGE');
+        expect(await service.get(created.id)).toMatchObject({ kind: 'IMAGE' });
+    });
 });
 
 describe('ai.assessed telemetry', () => {

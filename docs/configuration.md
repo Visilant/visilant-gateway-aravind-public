@@ -13,23 +13,24 @@ and use `"scheduled_station_ae": "VISILANT"`. See [development.md](development.m
 
 ## Settings
 
-| Key | Default / purpose |
-| --- | --- |
-| `centre_code` | Required; identifies the centre in authentication tokens and, with `mwl.called_ae`, forms the screening `source_scope`. Changing either on a live gateway starts a new scope; see [api.md](api.md#source-scope). |
-| `listen_port` | `8080` |
-| `storage_root` | Required; local DICOM storage directory. |
-| `database_path` | Required; gateway SQLite file. |
-| `retention` | `KEEP` (default) retains the newest `retention_keep_count` sent files and prunes older ones; `DELETE_ON_SENT` removes each file once the PACS acknowledges it. |
-| `retention_keep_count` | `10`; positive integer, used only under `KEEP`. |
-| `study_uid_root` | Required; UID root used for derived study/series/SOP identifiers. |
-| `sync_interval_seconds` | `30`; gateway queue worker interval. |
-| `send_immediately` | `true`; trigger delivery when a capture is accepted. |
-| `max_send_attempts` | `20`; park unsuccessful deliveries as `FAILED` after this many attempts. |
-| `screening_expiry_days` | `7`; release a screening that cannot finish (images missing or a capture `FAILED`) after this many days with no activity, so its order returns to the worklist. Nothing is deleted. `0` disables expiry. |
-| `mwl` | Required DICOM worklist connection. |
-| `store` | Required DICOM archive connection. |
-| `telemetry` | Optional; off when absent. See [Telemetry](#telemetry). |
-| `https` | Optional; serve HTTPS to the phones. Plain HTTP on the network only when absent. See [HTTPS](#https). |
+| Key                     | Default / purpose                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `centre_code`           | Required; identifies the centre in authentication tokens and, with `mwl.called_ae`, forms the screening `source_scope`. Changing either on a live gateway starts a new scope; see [api.md](api.md#source-scope).                                                                                                                                        |
+| `listen_port`           | `8080`                                                                                                                                                                                                                                                                                                                                                  |
+| `storage_root`          | Required; local DICOM storage directory.                                                                                                                                                                                                                                                                                                                |
+| `database_path`         | Required; gateway SQLite file.                                                                                                                                                                                                                                                                                                                          |
+| `retention`             | `KEEP` (default) retains the newest `retention_keep_count` sent files and prunes older ones; `DELETE_ON_SENT` removes each file once the PACS acknowledges it.                                                                                                                                                                                          |
+| `retention_keep_count`  | `10`; positive integer, used only under `KEEP`.                                                                                                                                                                                                                                                                                                         |
+| `study_uid_root`        | Required; UID root used for derived study/series/SOP identifiers.                                                                                                                                                                                                                                                                                       |
+| `sync_interval_seconds` | `30`; gateway queue worker interval.                                                                                                                                                                                                                                                                                                                    |
+| `send_immediately`      | `true`; trigger delivery when a capture is accepted.                                                                                                                                                                                                                                                                                                    |
+| `max_send_attempts`     | `20`; park unsuccessful deliveries as `FAILED` after this many attempts.                                                                                                                                                                                                                                                                                |
+| `screening_expiry_days` | `7`; release a screening that cannot finish (images missing or a capture `FAILED`) after this many days with no activity, so its order returns to the worklist. Nothing is deleted. `0` disables expiry.                                                                                                                                                |
+| `mwl`                   | Required DICOM worklist connection.                                                                                                                                                                                                                                                                                                                     |
+| `store`                 | Required DICOM archive connection.                                                                                                                                                                                                                                                                                                                      |
+| `telemetry`             | Optional; off when absent. See [Telemetry](#telemetry).                                                                                                                                                                                                                                                                                                 |
+| `https`                 | Optional; serve HTTPS to the phones. Plain HTTP on the network only when absent. See [HTTPS](#https).                                                                                                                                                                                                                                                   |
+| `report`                | Optional. `report.send_to_pacs` (`true`): send each screening report PDF to the PACS as an Encapsulated PDF object. `false` keeps the PDFs on the gateway only, for a site whose PACS refuses that SOP class; nothing removes them then, and reports still queued or `FAILED` are taken out of the queue at the next start. See [report.md](report.md). |
 
 Each DICOM connection requires `host`, positive integer `port`, `called_ae` (the remote
 AE), and `calling_ae` (this gateway). AE titles are limited to 16 characters.
@@ -54,11 +55,11 @@ the gateway computer (`http://127.0.0.1:8080/ui`) and Gateway Setup's checks kee
 nothing on the network reaches the gateway without HTTPS. Without `https`, plain HTTP listens on
 every interface as before.
 
-| Key | Default / purpose |
-| --- | --- |
-| `https.port` | `8443`; 1 to 65535. Cannot be `listen_port` or 8081. |
+| Key               | Default / purpose                                                                |
+| ----------------- | -------------------------------------------------------------------------------- |
+| `https.port`      | `8443`; 1 to 65535. Cannot be `listen_port` or 8081.                             |
 | `https.cert_path` | Required; the gateway certificate, a PEM file in the data folder's `tls` folder. |
-| `https.key_path` | Required; its private key, a PEM file in the same folder. |
+| `https.key_path`  | Required; its private key, a PEM file in the same folder.                        |
 
 ```json
 "https": {
@@ -90,16 +91,16 @@ every interface as before.
 Phone and gateway telemetry, kept in SQLite and pushed to the central store. What it
 records and how the push works: [telemetry.md](telemetry.md).
 
-| Key | Default / purpose |
-| --- | --- |
-| `telemetry.enabled` | `false`. Off: `POST /telemetry/events` answers 204 and stores nothing (an oversized or malformed body is still 413 or 400), the gateway writes no events of its own, and nothing is pushed. |
-| `telemetry.site_id` | Required when `enabled` is `true`: the vision centre ID, 1 to 64 letters, digits, `_` or `-`. Every record carries it. The gateway will not start with telemetry on and no `site_id`. |
-| `telemetry.central_url` | The central receiver, `http` or `https`, without `/v1/telemetry/batch`. Set it together with `central_token`. Without both, nothing is pushed and rows wait in the outbox. |
-| `telemetry.central_token` | This gateway's bearer token for central. Shown as `(set)` by `GET /system/config`. |
-| `telemetry.max_outbox_mb` | `200`. While the database file is larger, sent rows are deleted oldest first. Unsent rows are never deleted; once they alone pass it, events sent without sign-in and `device.health` are dropped. |
-| `telemetry.max_unsent_mb` | `400`, at least `max_outbox_mb`. Once unsent rows pass it, only the gateway's own lifecycle events are stored. |
-| `telemetry.min_free_disk_mb` | `1024`. With less free disk than this, no telemetry is stored, so captures keep room. |
-| `telemetry.retention_days` | `90`. Sent rows older than this are deleted. |
+| Key                          | Default / purpose                                                                                                                                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `telemetry.enabled`          | `false`. Off: `POST /telemetry/events` answers 204 and stores nothing (an oversized or malformed body is still 413 or 400), the gateway writes no events of its own, and nothing is pushed.        |
+| `telemetry.site_id`          | Required when `enabled` is `true`: the vision centre ID, 1 to 64 letters, digits, `_` or `-`. Every record carries it. The gateway will not start with telemetry on and no `site_id`.              |
+| `telemetry.central_url`      | The central receiver, `http` or `https`, without `/v1/telemetry/batch`. Set it together with `central_token`. Without both, nothing is pushed and rows wait in the outbox.                         |
+| `telemetry.central_token`    | This gateway's bearer token for central. Shown as `(set)` by `GET /system/config`.                                                                                                                 |
+| `telemetry.max_outbox_mb`    | `200`. While the database file is larger, sent rows are deleted oldest first. Unsent rows are never deleted; once they alone pass it, events sent without sign-in and `device.health` are dropped. |
+| `telemetry.max_unsent_mb`    | `400`, at least `max_outbox_mb`. Once unsent rows pass it, only the gateway's own lifecycle events are stored.                                                                                     |
+| `telemetry.min_free_disk_mb` | `1024`. With less free disk than this, no telemetry is stored, so captures keep room.                                                                                                              |
+| `telemetry.retention_days`   | `90`. Sent rows older than this are deleted.                                                                                                                                                       |
 
 The `gateway_id` that tells apart two gateways at one site is generated, not configured:
 it is kept in the database (`setting` key `telemetry.gateway_id`).
@@ -131,19 +132,19 @@ AEH to confirm the exact input tag and its unique-per-order meaning first.
 
 ## Environment
 
-| Variable | Purpose |
-| --- | --- |
-| `GATEWAY_CONFIG` | Config file path; service and user CLI. |
-| `DATABASE_PATH` | Migration CLI database path; default `data/gateway.db`. Does not override service config. |
-| `LOG_LEVEL` | Logger level; default `info`. |
-| `IMG2DCM_BIN`, `DCM2JSON_BIN`, `ECHOSCU_BIN`, `FINDSCU_BIN`, `STORESCU_BIN`, `DCMDUMP_BIN`, `DCMODIFY_BIN` | DCMTK executable overrides; otherwise resolved on PATH. |
-| `MAGICK_BIN` | ImageMagick executable override; otherwise `magick` on PATH. |
-| `GATEWAY_DIAGNOSTICS_DIR` | Force gateway diagnostics on, in the selected directory. The operator page cannot turn it off. Without it, recordings turned on from the operator page go to `<storage_root>/diagnostics`. |
-| `GATEWAY_LOG_DIR` | Write log files here as well as the console. Unset means console only. |
-| `GATEWAY_SETUP_DIR` | Setup wizard data folder. Default: `%ProgramData%\Visilant` on Windows (`windows/run.ps1` also sets it explicitly), `data/setup` on other platforms. |
-| `GATEWAY_SETUP_TOKEN` | Set by the setup launcher; do not set it by hand. Enables `/setup-progress` and setup observation. |
-| `GATEWAY_BUILD_ID` | Set by `windows/run.ps1`; do not set it by hand. Shown in the worklist support report and the setup report. |
-| `GATEWAY_MANAGED_STARTUP` | Set by `windows/run.ps1`; do not set it by hand. Makes setup require an observed restart of the computer. |
+| Variable                                                                                                                                  | Purpose                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GATEWAY_CONFIG`                                                                                                                          | Config file path; service and user CLI.                                                                                                                                                    |
+| `DATABASE_PATH`                                                                                                                           | Migration CLI database path; default `data/gateway.db`. Does not override service config.                                                                                                  |
+| `LOG_LEVEL`                                                                                                                               | Logger level; default `info`.                                                                                                                                                              |
+| `IMG2DCM_BIN`, `DCM2JSON_BIN`, `ECHOSCU_BIN`, `FINDSCU_BIN`, `STORESCU_BIN`, `DCMDUMP_BIN`, `DCMODIFY_BIN`, `DCMENCAP_BIN`, `PDF2DCM_BIN` | DCMTK executable overrides; otherwise resolved on PATH. The screening report needs `dcmencap`, or `pdf2dcm` on an older DCMTK.                                                             |
+| `MAGICK_BIN`                                                                                                                              | ImageMagick executable override; otherwise `magick` on PATH.                                                                                                                               |
+| `GATEWAY_DIAGNOSTICS_DIR`                                                                                                                 | Force gateway diagnostics on, in the selected directory. The operator page cannot turn it off. Without it, recordings turned on from the operator page go to `<storage_root>/diagnostics`. |
+| `GATEWAY_LOG_DIR`                                                                                                                         | Write log files here as well as the console. Unset means console only.                                                                                                                     |
+| `GATEWAY_SETUP_DIR`                                                                                                                       | Setup wizard data folder. Default: `%ProgramData%\Visilant` on Windows (`windows/run.ps1` also sets it explicitly), `data/setup` on other platforms.                                       |
+| `GATEWAY_SETUP_TOKEN`                                                                                                                     | Set by the setup launcher; do not set it by hand. Enables `/setup-progress` and setup observation.                                                                                         |
+| `GATEWAY_BUILD_ID`                                                                                                                        | Set by `windows/run.ps1`; do not set it by hand. Shown in the worklist support report and the setup report.                                                                                |
+| `GATEWAY_MANAGED_STARTUP`                                                                                                                 | Set by `windows/run.ps1`; do not set it by hand. Makes setup require an observed restart of the computer.                                                                                  |
 
 ## Accounts and secrets
 

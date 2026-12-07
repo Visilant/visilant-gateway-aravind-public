@@ -4,7 +4,7 @@ import { profile } from '../../../infrastructure/diagnostics';
 import { Inject, Service } from 'typedi';
 import { DataSource, In, IsNull, LessThanOrEqual, Or, Repository } from 'typeorm';
 import { DATABASE } from '../../../tokens';
-import { CaptureEntity, CaptureStatus } from '../entities';
+import { CaptureEntity, CaptureStatus, type QueueStatus } from '../entities';
 
 // Data access only. Domain verbs (queue, claim, mark sent) live in the services.
 @Service()
@@ -29,6 +29,28 @@ export class CaptureRepository {
     @profile('db.capture.findByClientId')
     findByClientId(clientId: string): Promise<CaptureEntity | null> {
         return this.repo.findOneBy({ client_capture_id: clientId });
+    }
+
+    findBySopInstanceUid(sopInstanceUid: string): Promise<CaptureEntity | null> {
+        return this.repo.findOneBy({ sop_instance_uid: sopInstanceUid });
+    }
+
+    // Marks a screening report's queue row that never reached the archive (PENDING or
+    // FAILED) as WITHDRAWN, so the worker never sends it. One conditional statement, so a
+    // row the worker has just claimed, or a photograph, is never touched. Returns whether
+    // the row changed. Capture rows are never deleted (decision G7).
+    async withdrawUnsentReport(id: string): Promise<boolean> {
+        const result = await this.repo
+            .createQueryBuilder()
+            .update(CaptureEntity)
+            .set({ status: CaptureStatus.WITHDRAWN, next_attempt_at: null })
+            .where('id = :id AND kind = :kind AND status IN (:...statuses)', {
+                id,
+                kind: 'REPORT',
+                statuses: [CaptureStatus.PENDING, CaptureStatus.FAILED],
+            })
+            .execute();
+        return (result.affected ?? 0) === 1;
     }
 
     findById(id: string): Promise<CaptureEntity | null> {
@@ -147,7 +169,8 @@ export class CaptureRepository {
     }
 
     @profile('db.capture.countByStatus')
-    async countByStatus(): Promise<Record<CaptureStatus, number>> {
+    // The four queue states only: a WITHDRAWN report is not part of the queue.
+    async countByStatus(): Promise<Record<QueueStatus, number>> {
         const rows = await this.repo
             .createQueryBuilder('c')
             .select('c.status', 'status')
@@ -162,7 +185,7 @@ export class CaptureRepository {
             [CaptureStatus.FAILED]: 0,
         };
         for (const row of rows) {
-            counts[row.status] = Number(row.count);
+            if (row.status in counts) counts[row.status as QueueStatus] = Number(row.count);
         }
         return counts;
     }
