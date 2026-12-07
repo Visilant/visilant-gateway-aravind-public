@@ -220,11 +220,19 @@ export class TelemetryService {
             .toISOString()
             .replace(/[-:]/g, '')
             .replace(/\.\d{3}/, '');
-        return `telemetry-${this.config.telemetry.site_id ?? 'no-site'}-${stamp}.ndjson`;
+        return `telemetry-${this.siteId()}-${stamp}.ndjson`;
     }
 
     private siteId(): string {
-        // Validated at start-up: enabled implies a site_id.
-        return this.config.telemetry.site_id as string;
+        return telemetrySiteId(this.config);
     }
+}
+
+// site_id is required only with central. Without it rows carry centre_code when that is a
+// plain identifier, else `unset`.
+export function telemetrySiteId(
+    config: Pick<GatewayConfig, 'centre_code'> & { telemetry: { site_id?: string } },
+): string {
+    if (config.telemetry.site_id) return config.telemetry.site_id;
+    return /^[A-Za-z0-9_-]{1,64}$/.test(config.centre_code) ? config.centre_code : 'unset';
 }

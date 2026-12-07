@@ -156,14 +156,15 @@ class AtLeastOutboxCap implements ValidatorConstraintInterface {
 // Telemetry from phones and from the gateway itself, kept in a SQLite outbox and pushed
 // to the central store. See docs/telemetry.md. Off unless a site turns it on.
 export class TelemetryConfig {
-    // Off: POST /telemetry/events answers 204 and nothing is written, the gateway writes
-    // none of its own events, and nothing is pushed.
+    // On unless a site turns it off: offline centres send their events to us only in the
+    // support ZIP. Off: POST /telemetry/events answers 204 and nothing is written, the
+    // gateway writes none of its own events, and nothing is pushed.
     @IsBoolean()
-    enabled: boolean = false;
+    enabled: boolean = true;
 
-    // The vision centre ID. Every row carries it, and central combines sites by it, so a
-    // gateway with telemetry on and no site_id refuses to start.
-    @ValidateIf((o: TelemetryConfig) => o.enabled || o.site_id !== undefined)
+    // The vision centre ID. Central combines sites by it, so a gateway that pushes to
+    // central with no site_id refuses to start. Without central, rows carry centre_code.
+    @ValidateIf((o: TelemetryConfig) => o.central_url !== undefined || o.site_id !== undefined)
     @IsString()
     @Matches(/^[A-Za-z0-9_-]{1,64}$/, {
         message: 'site_id must be 1 to 64 letters, digits, _ or -',
@@ -193,14 +194,14 @@ export class TelemetryConfig {
     // never pruned; when they alone pass the cap the gateway stops taking device.health.
     @IsNumber()
     @IsPositive()
-    max_outbox_mb: number = 200;
+    max_outbox_mb: number = 1024;
 
     // The second, higher cap on unsent rows. Past max_outbox_mb, unsigned rows and
     // device.health are refused; past this, everything but the gateway's own lifecycle.
     @IsNumber()
     @IsPositive()
     @Validate(AtLeastOutboxCap)
-    max_unsent_mb: number = 400;
+    max_unsent_mb: number = 2048;
 
     // Below this much free disk the gateway stores no telemetry at all, so captures
     // always have room.
@@ -322,7 +323,7 @@ export class GatewayConfig {
     @Type(() => DicomNodeConfig)
     store!: DicomNodeConfig;
 
-    // Optional block: a config without it has telemetry off.
+    // Optional block: a config without it has telemetry on, with the defaults.
     @IsDefined()
     @ValidateNested()
     @Type(() => TelemetryConfig)

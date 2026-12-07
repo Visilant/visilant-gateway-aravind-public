@@ -9,6 +9,7 @@ import path from 'path';
 import Container from 'typedi';
 import { loadConfig } from './config';
 import { createLogger } from './infrastructure/logger';
+import { pruneLogFolder } from './infrastructure/logger/retention';
 import { createDatabase } from './infrastructure/database';
 import { CaptureRepository } from './infrastructure/database/repositories';
 import {
@@ -111,6 +112,18 @@ async function bootstrap(): Promise<void> {
     await telemetryOutbox.start();
     const telemetryPush = Container.get(TelemetryPushWorker);
     telemetryPush.start();
+    // Files in the logs folder older than 90 days go, at start and once a day (ADR-0006).
+    if (process.env.GATEWAY_LOG_DIR) {
+        const logDir = path.resolve(process.env.GATEWAY_LOG_DIR);
+        const pruneLogs = () =>
+            void pruneLogFolder(logDir).then(({ deleted, failed }) => {
+                if (deleted) logger.info(`logs: deleted ${deleted} file(s) older than 90 days`);
+                if (failed)
+                    logger.warn(`logs: ${failed} file(s) older than 90 days could not be deleted`);
+            });
+        pruneLogs();
+        setInterval(pruneLogs, 86_400_000).unref();
+    }
 
     const shutdown = (reason: ShutdownReason) => {
         logger.info(`shutting down (${reason})`);

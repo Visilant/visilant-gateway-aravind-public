@@ -26,6 +26,8 @@ type Level = 'normal' | 'over_outbox_cap' | 'over_unsent_cap';
 //
 // Pruning: sent rows go after retention_days, and oldest first while the database file
 // holds more than max_outbox_mb. Unsent rows (quarantined included) are never deleted.
+// Without central_url (offline mode) nothing is ever sent, so every row goes by those two
+// limits, in written order, and the unsent caps below do not apply.
 //
 // Admission, from running totals of unsent rows kept as rows are written and confirmed:
 // - past max_outbox_mb: no unsigned rows and no device.health;
@@ -50,7 +52,7 @@ export class TelemetryOutbox {
     // `authenticated` is null for the gateway's own rows.
     accepts(type: string, authenticated: boolean | null): boolean {
         if (this.diskLow) return false;
-        if (LIFECYCLE.has(type)) return true;
+        if (LIFECYCLE.has(type) || this.offline()) return true;
         if (this.level === 'over_unsent_cap') return false;
         if (this.level === 'over_outbox_cap')
             return authenticated !== false && type !== 'device.health';
@@ -121,7 +123,13 @@ export class TelemetryOutbox {
         this.diskLow = low;
     }
 
+    // No central: nothing is ever sent, so rows are pruned sent or not (ADR-0006).
+    private offline(): boolean {
+        return !this.config.telemetry.central_url;
+    }
+
     async prune(): Promise<void> {
+        if (this.offline()) return this.pruneOffline();
         try {
             const { max_outbox_mb, retention_days } = this.config.telemetry;
             const capBytes = max_outbox_mb * MB;
@@ -149,7 +157,47 @@ export class TelemetryOutbox {
         }
     }
 
+    // In written order and by the gateway's clock, so a phone with a wrong clock cannot
+    // make its events go early or stay forever.
+    private async pruneOffline(): Promise<void> {
+        try {
+            const { max_outbox_mb, retention_days } = this.config.telemetry;
+            const cutoff = new Date(Date.now() - retention_days * DAY_MS).toISOString();
+            let removed = 0;
+            for (;;) {
+                const deleted = await this.repository.deleteOldestReceivedBefore(
+                    cutoff,
+                    DELETE_CHUNK,
+                );
+                if (deleted === 0) break;
+                removed += deleted;
+            }
+            while ((await this.repository.databaseBytes()) > max_outbox_mb * MB) {
+                const deleted = await this.repository.deleteOldest(DELETE_CHUNK);
+                if (deleted === 0) {
+                    this.logger.error(
+                        `telemetry: the database is over telemetry.max_outbox_mb (${max_outbox_mb} MB) with no telemetry left to delete. Raise the cap.`,
+                    );
+                    break;
+                }
+                removed += deleted;
+            }
+            if (removed > 0) {
+                await this.repository.reclaimFreePages();
+                this.unsent = await this.repository.unsentTotals();
+                this.logger.info(
+                    `telemetry: pruned ${removed} event(s) older than ${retention_days} days or over ${max_outbox_mb} MB`,
+                );
+            }
+        } catch (err) {
+            this.logger.error(
+                `telemetry prune failed; it runs again in 10 min: ${err instanceof Error ? err.message : String(err)}`,
+            );
+        }
+    }
+
     private updateLevel(): void {
+        if (this.offline()) return;
         const { max_outbox_mb, max_unsent_mb } = this.config.telemetry;
         const level: Level =
             this.unsent.bytes > max_unsent_mb * MB

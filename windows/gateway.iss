@@ -107,7 +107,7 @@ Source: "{#Stage}\collect-support.ps1"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 ; Collects the logs and the state of this computer into a zip on the Desktop of whoever opens
 ; it, to email to Visilant support. Removed on uninstall.
-Name: "{commondesktop}\Collect support files"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\collect-support.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\visilant.ico"; Comment: "Collect the gateway logs into a zip on the Desktop, to email to Visilant support"
+Name: "{commondesktop}\Collect support files"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\collect-support.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\visilant.ico"; Comment: "Collect the gateway logs into a zip on the Desktop, to email to Visilant support"
 
 [Registry]
 ; The release record. Written with the files, before the gateway starts, so a newer database

@@ -89,6 +89,9 @@ beforeEach(async () => {
         telemetry: Object.assign(new TelemetryConfig(), {
             enabled: true,
             site_id: 'VC1',
+            // These tests are for a gateway that pushes; offline mode has its own below.
+            central_url: 'https://central.example.org',
+            central_token: 'synthetic-token',
             max_outbox_mb: 64 / 1024,
             max_unsent_mb: 128 / 1024,
             retention_days: 90,
@@ -128,6 +131,64 @@ test('over the size cap, deletes sent rows oldest first until the database is un
     expect(deleted.length).toBeGreaterThan(0);
     expect(deleted).toEqual(sent.slice(0, deleted.length).map(r => r.event_id));
     expect(await repository.databaseBytes()).toBeLessThanOrEqual(baseline + 64 * KB);
+});
+
+// No central: nothing is ever sent, so rows go by the gateway's clock in written order,
+// sent or not (ADR-0006).
+describe('offline mode', () => {
+    beforeEach(() => {
+        delete config.telemetry.central_url;
+        delete config.telemetry.central_token;
+    });
+
+    test('deletes rows the gateway received more than retention_days ago, sent or not', async () => {
+        config.telemetry.max_outbox_mb = 10;
+        const [oldUnsent] = await store([row(91)], false);
+        const [oldSent] = await store([row(95)], true);
+        const [recent] = await store([row(89)], false);
+        await outbox.prune();
+        const left = await ids();
+        expect(left).not.toContain(oldUnsent.event_id);
+        expect(left).not.toContain(oldSent.event_id);
+        expect(left).toContain(recent.event_id);
+        expect(outbox.unsentCount()).toBe(1);
+    });
+
+    // A phone with its clock in the past must not lose its events at once.
+    test('goes by received_at, not the phone clock', async () => {
+        config.telemetry.max_outbox_mb = 10;
+        const now = new Date().toISOString();
+        const [wrongClock] = await store(
+            [row(400, 100, { received_at: now, occurred_at: '2020-01-01T00:00:00.000Z' })],
+            false,
+        );
+        await outbox.prune();
+        expect(await ids()).toEqual([wrongClock.event_id]);
+    });
+
+    test('over the size cap, deletes rows in written order, sent or not', async () => {
+        const baseline = await repository.databaseBytes();
+        config.telemetry.max_outbox_mb = (baseline + 64 * KB) / MB;
+        const rows = await store(
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1].map(d => row(d, 10 * KB)),
+            false,
+        );
+        await outbox.prune();
+        const left = await ids();
+        const deleted = rows.filter(r => !left.includes(r.event_id)).map(r => r.event_id);
+        expect(deleted.length).toBeGreaterThan(0);
+        expect(deleted).toEqual(rows.slice(0, deleted.length).map(r => r.event_id));
+        expect(await repository.databaseBytes()).toBeLessThanOrEqual(baseline + 64 * KB);
+    });
+
+    // Pruning bounds the size, so the unsent caps would only drop events for nothing.
+    test('the unsent caps do not apply', async () => {
+        config.telemetry.max_outbox_mb = 1 / 1024;
+        config.telemetry.max_unsent_mb = 1 / 1024;
+        await store([row(1, 10 * KB), row(1, 10 * KB)], false);
+        expect(outbox.accepts('device.health', false)).toBe(true);
+        expect(outbox.accepts('app.crashed', true)).toBe(true);
+    });
 });
 
 describe('admission as unsent rows grow', () => {

@@ -5,8 +5,11 @@
 # ("Setup Log *.txt") of each temporary folder given, tls\install.json, the support report from
 # Gateway Setup when it answers, and summary.txt: the installed release, the startup task, the
 # gateway processes, the free space on the data drive, and anything that could not be read.
-# It never holds config.json, a key or certificate file, the database or an image: only files
-# chosen by name are copied, and from the logs folder only *.log and *.txt.
+# With -From and -To it also holds telemetry/telemetry-<from>-to-<to>.ndjson: every phone and
+# gateway telemetry event of that window, in full (ADR-0006), exported from the database by the
+# gateway's own support-telemetry command.
+# It never holds config.json, a key or certificate file, the database file itself or an image:
+# only files chosen by name are copied, and from the logs folder only *.log and *.txt.
 
 $SupportUrl = 'http://127.0.0.1:8081/api/support'
 
@@ -50,6 +53,40 @@ function Copy-SharedFile([string]$Source, [string]$Destination) {
     } finally { $in.Dispose() }
 }
 
+# The window the person picked, as the export command takes it: UTC with milliseconds.
+function ConvertTo-UtcStamp([datetime]$Local) {
+    return $Local.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+# Why a picked window cannot be used as it is: 'order' (From is not before To), 'long' (over
+# 7 days, so the file may be large: ask first), or $null.
+function Get-SupportWindowProblem([datetime]$From, [datetime]$To) {
+    if ($From -ge $To) { return 'order' }
+    if (($To - $From).TotalDays -gt 7) { return 'long' }
+    return $null
+}
+
+# Runs a program with a time limit. Returns @{ Code; Out; Err }; Code is $null on a timeout.
+function Invoke-WithTimeout([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSec) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $FilePath
+    # Windows PowerShell 5.1 has no ArgumentList: quote each argument.
+    $info.Arguments = ($Arguments | ForEach-Object { '"' + $_.TrimEnd('\') + '"' }) -join ' '
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($info)
+    $out = $process.StandardOutput.ReadToEndAsync()
+    $err = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($TimeoutSec * 1000)) {
+        try { $process.Kill() } catch { }
+        return @{ Code = $null; Out = ''; Err = '' }
+    }
+    $process.WaitForExit()
+    return @{ Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
+}
+
 # Runs one part of the collection. A part that fails is noted in the summary; the rest goes on.
 function Invoke-SupportPart([Collections.Generic.List[string]]$Summary, [string]$Label, [scriptblock]$Part) {
     try { foreach ($line in @(& $Part)) { $Summary.Add($Label + ': ' + $line) } }
@@ -88,8 +125,16 @@ function New-SupportBundle {
         [string[]]$TempFolders = @(),
         [string]$SupportUrl = $script:SupportUrl,
         [string]$TaskName = 'Visilant InSight-Gateway',
-        [datetime]$Now = (Get-Date)
+        [datetime]$Now = (Get-Date),
+        # The telemetry window, local time. Without both there is no telemetry part.
+        [Nullable[datetime]]$From = $null,
+        [Nullable[datetime]]$To = $null,
+        [string]$Node = '',
+        [string]$ExportScript = '',
+        [int]$TelemetryTimeoutSec = 60
     )
+    if (-not $Node) { $Node = Join-Path $ProgramFolder 'runtime\node.exe' }
+    if (-not $ExportScript) { $ExportScript = Join-Path $ProgramFolder 'application\build\src\cli\support-telemetry.js' }
     $zip = Get-SupportZipPath -Desktop $Desktop -Now $Now
     $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetFileNameWithoutExtension($zip) + '-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
@@ -169,6 +214,32 @@ function New-SupportBundle {
             if (-not $existing) { $existing = $Data }
             $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($existing)))
             return ('Free space on ' + $drive.Name + ': ' + (Format-Bytes $drive.AvailableFreeSpace) + ' of ' + (Format-Bytes $drive.TotalSize))
+        }
+        if ($From -and $To) {
+            Invoke-SupportPart $summary 'Telemetry' {
+                $culture = [Globalization.CultureInfo]::InvariantCulture
+                $window = $From.ToString('yyyy-MM-dd HH:mm', $culture) + ' to ' + $To.ToString('yyyy-MM-dd HH:mm', $culture) +
+                    ' local time (' + (ConvertTo-UtcStamp $From) + ' to ' + (ConvertTo-UtcStamp $To) + ')'
+                if (-not (Test-Path -LiteralPath $Node)) { return 'not collected for ' + $window + ': ' + $Node + ' is missing' }
+                $folder = Join-Path $work 'telemetry'
+                New-Item -ItemType Directory -Path $folder -Force | Out-Null
+                $file = Join-Path $folder ('telemetry-' + $From.ToString('yyyyMMdd-HHmm', $culture) + '-to-' + $To.ToString('yyyyMMdd-HHmm', $culture) + '.ndjson')
+                $run = Invoke-WithTimeout $Node @($ExportScript, '--database', (Join-Path $Data 'gateway.db'), '--from', (ConvertTo-UtcStamp $From),
+                    '--to', (ConvertTo-UtcStamp $To), '--out', $file) $TelemetryTimeoutSec
+                if ($null -eq $run.Code) {
+                    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+                    return 'not collected for ' + $window + ': the export took longer than ' + $TelemetryTimeoutSec + ' s and was stopped'
+                }
+                if ($run.Code -ne 0) {
+                    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+                    return 'not collected for ' + $window + ' (exit code ' + $run.Code + '): ' + (Get-OneLine $run.Err)
+                }
+                # Read as text: PowerShell 7's ConvertFrom-Json turns the time into a local date.
+                $events = if ($run.Out -match '"events":(\d+)') { $Matches[1] } else { '?' }
+                $line = $events + ' events for ' + $window + ' in telemetry/' + [IO.Path]::GetFileName($file)
+                if ($run.Out -match '"cut_before":"([^"]+)"') { $line += '; over 100 MB, so only the newest, from ' + $Matches[1] + ' UTC' }
+                return $line
+            }
         }
         $reportFile = Join-Path $work 'support-report.json'
         try {

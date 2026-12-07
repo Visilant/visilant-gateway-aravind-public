@@ -24,7 +24,7 @@
   "max_send_attempts": 20,
   "screening_expiry_days": 7,
   "telemetry": {
-    "enabled": false
+    "enabled": true
   },
   "report": {
     "send_to_pacs": true

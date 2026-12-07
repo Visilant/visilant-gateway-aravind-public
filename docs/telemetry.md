@@ -5,7 +5,7 @@ in SQLite, and pushes it to one central store. Records from every centre use the
 envelope and the same `event_id`, so central combines all sites with a plain union and
 no per-site handling.
 
-Telemetry is **off** unless `telemetry.enabled` is `true`. While it is off,
+Telemetry is **on** unless `telemetry.enabled` is `false`. While it is off,
 `POST /telemetry/events` answers 204 and stores nothing (an oversized or malformed body is
 still 413 or 400), the gateway writes none of its own events, and nothing is pushed.
 Pruning and `GET /telemetry/export` still work, so rows from an earlier run can be read.
@@ -20,7 +20,10 @@ it dropped), and sends that note as one `gateway.unreachable` event when it reco
 
 ## Turning it on at a centre
 
-1. Install a gateway with this code. Telemetry stays off.
+Telemetry is on from the first start, with no push: rows stay in the outbox (see
+[A site with no central](#a-site-with-no-central)). To push to central:
+
+1. Install a gateway with this code.
 2. Add a `telemetry` block to `config.json` ([configuration.md](configuration.md#telemetry)):
 
    ```json
@@ -32,13 +35,29 @@ it dropped), and sends that note as one `gateway.unreachable` event when it reco
    }
    ```
 
-   `site_id` is the vision centre ID. With `enabled: true` and no `site_id` the gateway
-   refuses to start and names the key.
+   `site_id` is the vision centre ID. With `central_url` and no `site_id` the gateway
+   refuses to start and names the key. Without central, rows carry `centre_code` when it is
+   a plain identifier, else `unset`.
 3. Restart the gateway. The log shows `telemetry push started, every 60s`.
 4. Check that this gateway's `gateway.heartbeat` events arrive at central.
 
-Without `central_url` and `central_token`, the outbox fills and nothing is pushed. Rows
-can still be taken off the gateway with the [export](#export-for-a-site-that-stays-offline).
+## A site with no central
+
+Without `central_url`, nothing is pushed, so nothing is ever marked sent. Instead:
+
+- Every 10 minutes, rows the gateway received more than `retention_days` (90) ago are deleted,
+  sent or not, and while the database is over `max_outbox_mb` (1 GB) the oldest written rows
+  are deleted. Both go by write order and the gateway's clock, so a phone's wrong clock does
+  not matter. The two unsent caps below do not apply.
+- **Collect support files** on the gateway computer asks for a time window and puts every
+  event of that window in its zip ([windows-gateway.md](windows-gateway.md#collect-support-files)).
+  It runs `build/src/cli/support-telemetry.js`, which reads `gateway.db` read-only: every row
+  whose `received_at` or `occurred_at` is in the window, sent or not, as the export's NDJSON,
+  newest kept above 100 MB.
+- Files in the logs folder last written more than 90 days ago are deleted at start-up and
+  once a day, except the live `gateway.log` and `launcher.log`.
+
+Rows can also be taken off the gateway with the [export](#export-for-a-site-that-stays-offline).
 
 ## The envelope
 
@@ -203,13 +222,13 @@ central ignores them.
 
 ## Outbox size
 
-`TelemetryOutbox` bounds the outbox without deleting anything central has not
+With central, `TelemetryOutbox` bounds the outbox without deleting anything central has not
 confirmed, and decides what may still be written.
 
 **Pruning**, at start-up and every 10 minutes:
 
 - Sent rows with `occurred_at` older than `telemetry.retention_days` (90) are deleted.
-- While the database file holds more than `telemetry.max_outbox_mb` (200) in live pages,
+- While the database file holds more than `telemetry.max_outbox_mb` (1024) in live pages,
   sent rows are deleted oldest first. The size is the file's real size (`page_count`
   minus `freelist_count`, times `page_size`), so captures' own rows count towards it too;
   they are small.
@@ -226,9 +245,9 @@ table.
 
 | Unsent rows | Stored | Refused (their ids come back in `dropped`) |
 | --- | --- | --- |
-| Up to `max_outbox_mb` (200) | Everything | Nothing |
+| Up to `max_outbox_mb` (1024) | Everything | Nothing |
 | Over `max_outbox_mb` | Every signed-in phone event except `device.health`; `ai.assessed`; the gateway lifecycle | Everything sent without sign-in; `device.health` |
-| Over `max_unsent_mb` (400) | The gateway lifecycle only (`gateway.started`, `gateway.heartbeat`, `gateway.stopped`, `gateway.unclean_shutdown`) | Every phone event; `ai.assessed` |
+| Over `max_unsent_mb` (2048) | The gateway lifecycle only (`gateway.started`, `gateway.heartbeat`, `gateway.stopped`, `gateway.unclean_shutdown`) | Every phone event; `ai.assessed` |
 
 Each step up is logged once as an error, and the return to normal once as info.
 
@@ -290,5 +309,7 @@ patient's `.dcm` at the site, on purpose. Patient identity never enters a record
 | `src/application/services/TelemetryLifecycle.ts` | Started, heartbeat, stopped, unclean shutdown |
 | `src/application/services/TelemetryPushWorker.ts` | Push to central with backoff |
 | `src/application/services/TelemetryOutbox.ts` | Pruning, the two unsent caps and the free-disk floor (what may still be written) |
+| `src/cli/support-telemetry.ts` | The events of a time window for the support zip |
+| `src/infrastructure/logger/retention.ts` | Deletes log files older than 90 days |
 | `src/infrastructure/telemetry/CentralClient.ts` | The HTTP call to central |
 | `src/infrastructure/database/repositories/TelemetryRepository.ts` | The `telemetry_event` table |

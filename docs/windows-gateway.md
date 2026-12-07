@@ -265,8 +265,10 @@ the gateway's is in the way, it stops, says that nothing was changed, and names 
 ### Collect support files
 
 When something goes wrong, open **Collect support files** on the desktop and select **Yes**
-when Windows asks for permission (an administrator's password may be needed). After up to a
-minute the window says where it saved `Visilant-support-<yyyyMMdd-HHmm>.zip` (on the Desktop
+when Windows asks for permission (an administrator's password may be needed). A small window
+asks for the time around the problem: **From** and **To**, the last 3 days unless changed
+(more than 7 days asks first, because the file may be large). Select **Collect**. After up to a
+minute a message says where it saved `Visilant-support-<yyyyMMdd-HHmm>.zip` (on the Desktop
 of the person who opened it) and opens the folder. Email that file to Visilant support with
 what happened and the local time. It works while the gateway is stopped.
 
@@ -276,6 +278,9 @@ The zip holds:
 - the newest installer log (`Setup Log <date>.txt`) from the opening person's `%TEMP%`, the
   administrator's `%TEMP%` and `C:\Windows\Temp`, in `setup-logs\`;
 - `tls-install.json`, the record of the last certificate install;
+- `telemetry\telemetry-<from>-to-<to>.ndjson`: every telemetry event the gateway received or
+  recorded in that window, in full, as in the [telemetry export](telemetry.md#export-for-a-site-that-stays-offline).
+  Above 100 MB only the newest events are kept, and the summary says from when;
 - `support-report.json`, the same report as **Download support report**, when Gateway Setup
   answers on `127.0.0.1:8081`;
 - `summary.txt`: when and where it was collected, the installed release and build, the startup
@@ -283,8 +288,9 @@ The zip holds:
   run, the free space on the data drive, and anything that could not be read, such as Gateway
   Setup not answering.
 
-It never holds `config.json`, the HTTPS key or certificate file, the database, photographs or
-DICOM files. The shortcut is removed when the gateway is uninstalled.
+It never holds `config.json`, the HTTPS key or certificate file, the database file itself,
+photographs or DICOM files. Telemetry events carry capture and screening IDs and AI results,
+never patient names. The shortcut is removed when the gateway is uninstalled.
 
 ### The log files
 

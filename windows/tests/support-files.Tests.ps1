@@ -209,3 +209,70 @@ Describe 'New-SupportBundle with one temporary folder named twice' {
         @(Get-ZipEntries $zip | Where-Object { $_ -like 'setup-logs/*' }).Count | Should -Be 1
     }
 }
+
+Describe 'The telemetry window' {
+    It 'converts a local time to the UTC stamp the export command takes' {
+        $local = [datetime]::SpecifyKind([datetime]'2026-12-05T09:30:00', [DateTimeKind]::Local)
+        ConvertTo-UtcStamp $local | Should -Be ($local.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture))
+        ConvertTo-UtcStamp $local | Should -Match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$'
+    }
+    It 'refuses From after To and asks first beyond 7 days' {
+        Get-SupportWindowProblem ([datetime]'2026-12-05') ([datetime]'2026-12-04') | Should -Be 'order'
+        Get-SupportWindowProblem ([datetime]'2026-12-05') ([datetime]'2026-12-05') | Should -Be 'order'
+        Get-SupportWindowProblem ([datetime]'2026-11-01') ([datetime]'2026-12-05') | Should -Be 'long'
+        Get-SupportWindowProblem ([datetime]'2026-12-01') ([datetime]'2026-12-05') | Should -BeNullOrEmpty
+    }
+}
+
+# The real command is tested in the gateway's Jest tests; here a stand-in with the same
+# arguments and output shows how the bundle runs it and reports it.
+Describe 'New-SupportBundle with a telemetry window' {
+    BeforeAll {
+        $script:NodeExe = (Get-Command node -ErrorAction Stop).Source
+        function New-Exporter([string]$Body) {
+            $path = Join-Path $TestDrive ('export-' + [guid]::NewGuid().ToString('N') + '.js')
+            Set-Content -LiteralPath $path -Value ("const a = process.argv.slice(2); const f = n => a[a.indexOf('--' + n) + 1];`n" + $Body)
+            return $path
+        }
+        function New-Bundle([string]$Exporter, [int]$Timeout = 60) {
+            $data = Join-Path $TestDrive ('data-' + [guid]::NewGuid().ToString('N'))
+            $desk = Join-Path $TestDrive ('desk-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $desk, (Join-Path $data 'logs') | Out-Null
+            return New-SupportBundle -Data $data -ProgramFolder $TestDrive -Desktop $desk -SupportUrl 'http://127.0.0.1:9/' `
+                -Now ([datetime]'2026-12-07T14:05:00') -From ([datetime]'2026-12-05T09:00:00') -To ([datetime]'2026-12-07T14:00:00') `
+                -Node $script:NodeExe -ExportScript $Exporter -TelemetryTimeoutSec $Timeout
+        }
+    }
+    It 'adds the events file, named by the local window, and says what it holds' {
+        $exporter = New-Exporter @'
+require('fs').writeFileSync(f('out'), JSON.stringify({ db: f('database'), from: f('from'), to: f('to') }) + '\n');
+console.log(JSON.stringify({ events: 1, bytes: 10, cut_before: null }));
+'@
+        $zip = New-Bundle $exporter
+        $name = 'telemetry/telemetry-20261205-0900-to-20261207-1400.ndjson'
+        Get-ZipEntries $zip | Should -Contain $name
+        $passed = Get-ZipText $zip $name
+        $passed | Should -Match 'gateway\.db"'
+        $passed | Should -Match ([regex]::Escape('"from":"' + (ConvertTo-UtcStamp ([datetime]'2026-12-05T09:00:00')) + '"'))
+        Get-ZipText $zip 'summary.txt' | Should -Match 'Telemetry: 1 events for 2026-12-05 09:00 to 2026-12-07 14:00 local time'
+    }
+    It 'says when the file was cut to the newest events' {
+        $exporter = New-Exporter @'
+require('fs').writeFileSync(f('out'), '');
+console.log(JSON.stringify({ events: 5, bytes: 10, cut_before: '2026-12-06T10:00:00.000Z' }));
+'@
+        Get-ZipText (New-Bundle $exporter) 'summary.txt' | Should -Match 'only the newest, from 2026-12-06T10:00:00.000Z UTC'
+    }
+    It 'notes a failed export and still makes the zip' {
+        $exporter = New-Exporter "console.error('Telemetry not exported: the gateway database could not be opened'); process.exit(3);"
+        $zip = New-Bundle $exporter
+        $summary = Get-ZipText $zip 'summary.txt'
+        $summary | Should -Match 'Telemetry: not collected .*exit code 3.*could not be opened'
+        (Get-ZipEntries $zip | Where-Object { $_ -like 'telemetry/*.ndjson' }) | Should -BeNullOrEmpty
+        $summary | Should -Match 'Free space on'
+    }
+    It 'stops an export that hangs' {
+        $exporter = New-Exporter 'setTimeout(() => {}, 60000);'
+        Get-ZipText (New-Bundle $exporter 1) 'summary.txt' | Should -Match 'took longer than 1 s and was stopped'
+    }
+}

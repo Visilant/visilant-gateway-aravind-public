@@ -203,6 +203,26 @@ export class TelemetryRepository {
         );
     }
 
+    // Offline mode: the oldest `limit` rows by write order, sent or not, that the gateway
+    // received before `cutoff`. Reads only the start of the primary key, so a table with
+    // nothing to delete costs one short scan.
+    async deleteOldestReceivedBefore(cutoff: string, limit: number): Promise<number> {
+        const rows = (await this.database.query(
+            `DELETE FROM "telemetry_event" WHERE "seq" IN (SELECT "seq" FROM (SELECT "seq", "received_at" FROM "telemetry_event" ORDER BY "seq" ASC LIMIT ?) WHERE "received_at" < ?) RETURNING "seq"`,
+            [limit, cutoff],
+        )) as unknown[];
+        return rows.length;
+    }
+
+    // Offline mode: the oldest `limit` rows by write order, sent or not.
+    async deleteOldest(limit: number): Promise<number> {
+        const rows = (await this.database.query(
+            `DELETE FROM "telemetry_event" WHERE "seq" IN (SELECT "seq" FROM "telemetry_event" ORDER BY "seq" ASC LIMIT ?) RETURNING "seq"`,
+            [limit],
+        )) as unknown[];
+        return rows.length;
+    }
+
     async deleteSentBefore(cutoff: string): Promise<number> {
         const result = await this.repo
             .createQueryBuilder()

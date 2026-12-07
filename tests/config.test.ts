@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
+import { telemetrySiteId } from '../src/application/services/TelemetryService';
 import { loadConfig } from '../src/config';
 
 const VALID = {
@@ -180,10 +181,13 @@ describe('loadConfig', () => {
             central_token: 'synthetic-token',
         };
 
-        it('is off by default and needs nothing else', () => {
+        // Offline centres send their events to us only in the support ZIP, so they must be
+        // kept from the start (ADR-0006).
+        it('is on by default and needs nothing else', () => {
             const config = loadConfig(writeConfig(VALID));
-            expect(config.telemetry.enabled).toBe(false);
-            expect(config.telemetry.max_outbox_mb).toBe(200);
+            expect(config.telemetry.enabled).toBe(true);
+            expect(config.telemetry.site_id).toBeUndefined();
+            expect(config.telemetry.max_outbox_mb).toBe(1024);
             expect(config.telemetry.retention_days).toBe(90);
         });
 
@@ -192,9 +196,9 @@ describe('loadConfig', () => {
             expect(config.telemetry).toMatchObject(TELEMETRY);
         });
 
-        // Every row carries site_id, and central combines sites by it. A gateway that
-        // would write rows with no site must not start.
-        it('refuses to start when telemetry is enabled with no site_id, naming the key', () => {
+        // Central combines sites by site_id. A gateway that would push rows with no site
+        // must not start.
+        it('refuses to start when telemetry pushes to central with no site_id, naming the key', () => {
             const { site_id: _s, ...noSite } = TELEMETRY;
             expect(() => loadConfig(writeConfig({ ...VALID, telemetry: noSite }))).toThrow(
                 /telemetry\.site_id/,
@@ -238,6 +242,28 @@ describe('loadConfig', () => {
             ).toBeUndefined();
         });
 
+        it('without a site_id, rows carry centre_code when it is a plain identifier', () => {
+            const telemetry = { site_id: undefined };
+            expect(telemetrySiteId({ centre_code: 'ARAVIND', telemetry })).toBe('ARAVIND');
+            expect(telemetrySiteId({ centre_code: 'Aravind Theni', telemetry })).toBe('unset');
+            expect(telemetrySiteId({ centre_code: 'X', telemetry: { site_id: 'VC-1' } })).toBe(
+                'VC-1',
+            );
+        });
+
+        it('needs no site_id without central', () => {
+            expect(
+                loadConfig(writeConfig({ ...VALID, telemetry: { enabled: true } })).telemetry
+                    .site_id,
+            ).toBeUndefined();
+        });
+
+        it('still checks a site_id given without central', () => {
+            expect(() =>
+                loadConfig(writeConfig({ ...VALID, telemetry: { site_id: 'has space' } })),
+            ).toThrow(/telemetry\.site_id/);
+        });
+
         it('rejects a central_url that is not http or https', () => {
             for (const central_url of ['ftp://central.example.org', 'not a url']) {
                 expect(() =>
@@ -254,7 +280,7 @@ describe('loadConfig', () => {
 
         it('defaults the second unsent cap and the free-disk floor', () => {
             const config = loadConfig(writeConfig({ ...VALID, telemetry: TELEMETRY }));
-            expect(config.telemetry.max_unsent_mb).toBe(400);
+            expect(config.telemetry.max_unsent_mb).toBe(2048);
             expect(config.telemetry.min_free_disk_mb).toBe(1024);
         });
 

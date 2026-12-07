@@ -87,6 +87,7 @@ database and the diagnostics recorder (`src/tokens.ts`).
 | `src/presentation/` | HTTP server, controllers, error handling, the operator web page (`ui/`) |
 | `src/setup/` | Windows setup wizard on port 8081 and the launcher that supervises the gateway |
 | `src/cli/manage-users.ts` | `npm run users` |
+| `src/cli/support-telemetry.ts` | Telemetry for a time window, for **Collect support files** |
 | `migrations/` | Generated database migrations. They run automatically at start-up |
 | `windows/` | PowerShell scripts: `setup.ps1` (one command from a clone to the setup wizard), and the scripts that build, install and run the Windows bundle |
 | `dev/` | Local test PACS, worklist seeding, end-to-end test, the sample report script |
